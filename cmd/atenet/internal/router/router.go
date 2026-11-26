@@ -276,6 +276,12 @@ func (s *RouterServer) Run(ctx context.Context) error {
 			clientCerts = egress.NewClientCertificates(s.apiClient)
 		}
 		egressHandler := egress.New(s.apiClient, loadActorIdentityRoots, s.cfg.EgressPolicyCacheTTL, providers, actorJWTs, tokenBroker, clientCerts)
+		if s.cfg.NativeTLSDestination != "" {
+			egressHandler, err = egress.NewNativeTLS(s.apiClient, loadActorIdentityRoots, s.cfg.NativeTLSDestination)
+			if err != nil {
+				return err
+			}
+		}
 		handlers[egressHandler.Direction()] = egressHandler
 	}
 

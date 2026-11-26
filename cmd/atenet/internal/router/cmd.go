@@ -93,6 +93,7 @@ func bindRouterFlags(fs *pflag.FlagSet, cfg *routerConfig) {
 	fs.IntVar(&cfg.IngressCache.MaxCachedActors, "ingress-cache-max-cached-actors", DefaultIngressCacheMaxCachedActors, "Most actors the ingress cache holds per Envoy worker thread. When full, it drops expired entries before caching another actor, and doesn't cache it if none had expired. Only applies with the IngressCache preview gate")
 	fs.StringVar(&cfg.ClientCertSDSPath, "client-cert-sds-uds-path", "", "Unix socket the egress gateway serves upstream client certificates on, for its Envoy dataplane's SDS. Empty (the default) serves none, and a request whose egress rule selects a client certificate is denied")
 	fs.DurationVar(&cfg.EgressPolicyCacheTTL, "egress-policy-cache-ttl", egress.DefaultPolicyCacheTTL, "How long the egress gateway keeps acting on an actor's EgressPolicy before fetching it from ateapi again, which bounds the lag between a policy change and its effect on new requests. 0 disables the cache (concurrent callouts for one actor still share a fetch)")
+	fs.StringVar(&cfg.NativeTLSDestination, "native-tls-destination", "", "Enable only end-to-end TLS to this exact hostname:port, requiring an exact tls_passthrough actor policy and an identically pinned private Envoy TCP cluster. Requires --mode=egress, --egress-policy-cache-ttl=0, and no credential provider; empty preserves ordinary egress.")
 
 	// Egress credential injection (MITM leg). Only the egress gateway sets these,
 	// and only when injection is enabled: with no

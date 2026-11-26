@@ -21,6 +21,7 @@ import (
 	"go.ate.dev/substrate/api/ateapi/v1"
 	"go.ate.dev/substrate/internal/proto/ateletpb"
 	"google.golang.org/protobuf/proto"
+	"go.ate.dev/substrate/internal/supervisorbootstrap"
 )
 
 // toAteletResources copies declared limits into atelet's form. Returns nil
@@ -36,7 +37,7 @@ func toAteletResources(r *ateapi.ResourceRequirements) *ateletpb.ResourceRequire
 
 // workloadSpecFromActorTemplate builds a WorkloadSpec from the template;
 // container env is copied verbatim.
-func workloadSpecFromActorTemplate(actorTemplate *ateapi.ActorTemplate, volumes []actorVolume, volumePublishContexts map[string]map[string]string) (*ateletpb.WorkloadSpec, error) {
+func workloadSpecFromActorTemplate(actorTemplate *ateapi.ActorTemplate, actor *ateapi.Actor, volumes []actorVolume, volumePublishContexts map[string]map[string]string) (*ateletpb.WorkloadSpec, error) {
 	workloadSpec := &ateletpb.WorkloadSpec{}
 
 	// Convert volumes to atelet's representation.  ActorTemplate validation has
@@ -63,6 +64,21 @@ func workloadSpecFromActorTemplate(actorTemplate *ateapi.ActorTemplate, volumes 
 					}
 					ateletSystemInfo.DataSources = append(ateletSystemInfo.DataSources, &ateletpb.SystemInfoDataSource{
 						ActorMetadata: actorMetadata,
+					})
+				case dataSource.GetSupervisorBootstrap() != nil:
+					// The golden actor gets an empty projection. Every other
+					// actor needs the activation its resume recorded.
+					bootstrap := &ateletpb.SupervisorBootstrapDataSource{Profile: dataSource.GetSupervisorBootstrap().GetProfile()}
+					if !supervisorbootstrap.IsGoldenActor(actorTemplate, actor) {
+						activation := actor.GetStatus().GetSupervisorActivation()
+						if activation.GetActivationId() == "" {
+							return nil, fmt.Errorf("protected activation missing")
+						}
+						bootstrap.ActivationId = activation.GetActivationId()
+						bootstrap.WorkerUid = activation.GetWorkerUid()
+					}
+					ateletSystemInfo.DataSources = append(ateletSystemInfo.DataSources, &ateletpb.SystemInfoDataSource{
+						SupervisorBootstrap: bootstrap,
 					})
 				case dataSource.GetTrustBundle() != nil:
 					// atelet resolves named trustBundles against its allowlist

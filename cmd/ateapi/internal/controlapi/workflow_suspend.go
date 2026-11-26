@@ -237,7 +237,7 @@ func (w *ActorWorkflow) ensureAteletSuspended(ctx context.Context, actorRef reso
 	if err != nil {
 		return "", nil, err
 	}
-	workloadSpec, err := workloadSpecFromActorTemplate(actorTemplate, volumes, nil)
+	workloadSpec, err := workloadSpecFromActorTemplate(actorTemplate, actor, volumes, nil)
 	if err != nil {
 		return "", nil, err
 	}

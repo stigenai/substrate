@@ -373,8 +373,6 @@ func main() {
 
 	trustBundleSource := trustbundle.NewSource(trustBundles.GetCached, systemRootsPEM)
 
-	systemInfoVolumes := newSystemInfoVolumeRefresher(trustBundleSource, trustBundles.Informer())
-
 	stopCh := make(chan struct{})
 	defer close(stopCh)
 	go trustBundles.Informer().Run(stopCh)
@@ -412,6 +410,7 @@ func main() {
 	}
 	defer ateapiConn.Close()
 	workerService := ateapi.NewWorkerServiceClient(ateapiConn)
+	systemInfoVolumes := newSystemInfoVolumeRefresher(trustBundleSource, trustBundles.Informer(), withSupervisorBootstrap(workerService))
 
 	if err := snapshottracker.MigrateSnapshotStateFiles(); err != nil {
 		serverboot.Fatal(ctx, "Failed to migrate the actors' snapshot state files", err)
@@ -897,7 +896,7 @@ func (s *Atelet) Run(ctx context.Context, req *ateletpb.RunRequest) (resp *atele
 			s.systemInfoVolumes.DeregisterOwned(registration)
 		}
 	}()
-	if registration, err = s.systemInfoVolumes.Register(actorUID, actorRef, systemInfoVolumesFor(actorUID, req.GetSpec())); err != nil {
+	if registration, err = s.systemInfoVolumes.Register(ctx, actorUID, actorRef, systemInfoVolumesFor(actorUID, req.GetSpec())); err != nil {
 		return nil, err
 	}
 	containerSpecs, err := s.prepareOCIBundles(ctx, actorUID, req.GetSpec())
@@ -1824,7 +1823,7 @@ func (s *Atelet) Restore(ctx context.Context, req *ateletpb.RestoreRequest) (res
 			prepFailedPhase = ateattr.SnapshotPhaseSandboxAssets
 			return err
 		}
-		if registration, err = s.systemInfoVolumes.Register(actorUID, actorRef, systemInfoVolumesFor(actorUID, req.GetSpec())); err != nil {
+		if registration, err = s.systemInfoVolumes.Register(gctx, actorUID, actorRef, systemInfoVolumesFor(actorUID, req.GetSpec())); err != nil {
 			prepFailedPhase = ateattr.SnapshotPhaseOCIUnpack
 			return err
 		}

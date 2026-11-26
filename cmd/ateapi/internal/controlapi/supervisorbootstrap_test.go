@@ -59,7 +59,7 @@ func TestSupervisorActivationDurableBeforeWorkloadAndRotates(t *testing.T) {
 	}
 	w := &ActorWorkflow{store: persistence, workerCache: wc, scheduler: scheduling.New(wc)}
 
-	assigned, _, err := w.assignWorkerAttempt(ctx, ref, actor, template)
+	assigned, _, err := w.assignWorkerAttempt(ctx, ref, actor, template, store.Precondition{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -71,7 +71,7 @@ func TestSupervisorActivationDurableBeforeWorkloadAndRotates(t *testing.T) {
 	if err != nil || !proto.Equal(persisted.GetStatus().GetSupervisorActivation(), activation) {
 		t.Fatal("activation not durable before workload")
 	}
-	spec, err := workloadSpecFromActorTemplate(template, persisted, nil)
+	spec, err := workloadSpecFromActorTemplate(template, persisted, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -89,7 +89,7 @@ func TestSupervisorActivationDurableBeforeWorkloadAndRotates(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	resumed, _, err := w.assignWorkerAttempt(ctx, ref, suspended, template)
+	resumed, _, err := w.assignWorkerAttempt(ctx, ref, suspended, template, store.Precondition{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -126,14 +126,14 @@ func TestSupervisorGoldenActorGetsNoActivation(t *testing.T) {
 		t.Fatal(err)
 	}
 	w := &ActorWorkflow{store: persistence, workerCache: wc, scheduler: scheduling.New(wc)}
-	assigned, _, err := w.assignWorkerAttempt(ctx, ref, actor, template)
+	assigned, _, err := w.assignWorkerAttempt(ctx, ref, actor, template, store.Precondition{})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if assigned.GetStatus().GetSupervisorActivation() != nil {
 		t.Fatal("golden actor got an activation")
 	}
-	spec, err := workloadSpecFromActorTemplate(template, assigned, nil)
+	spec, err := workloadSpecFromActorTemplate(template, assigned, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -145,7 +145,7 @@ func TestSupervisorGoldenActorGetsNoActivation(t *testing.T) {
 func TestSupervisorWorkloadNeedsActivation(t *testing.T) {
 	template := supervisorbootstraptest.Template()
 	actor := &ateapi.Actor{Metadata: &ateapi.ResourceMetadata{Atespace: "team-a", Name: "ordinary"}}
-	if _, err := workloadSpecFromActorTemplate(template, actor, nil); err == nil {
+	if _, err := workloadSpecFromActorTemplate(template, actor, nil, nil); err == nil {
 		t.Fatal("protected actor without an activation admitted")
 	}
 }

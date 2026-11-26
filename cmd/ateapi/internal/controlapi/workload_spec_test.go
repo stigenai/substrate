@@ -476,7 +476,7 @@ func TestAppendExternalVolumes(t *testing.T) {
 // The fallback spec carries every provisioned volume, whatever the
 // ExternalVolumes preview gate says, so atelet can unmount them.
 func TestFallbackWorkloadSpec(t *testing.T) {
-	got := fallbackWorkloadSpec([]actorVolume{
+	got := fallbackWorkloadSpec(nil, []actorVolume{
 		{name: "data", csi: &ateapi.CsiVolumeStatus{VolumeId: "disk-data", DriverName: "mock", VolumeContext: map[string]string{"server": "nfs"}}},
 		{name: "logs"},
 	})

@@ -24,6 +24,8 @@ import (
 	"strings"
 	"testing"
 
+	"go.ate.dev/substrate/internal/preview"
+
 	"go.ate.dev/substrate/api/ateapi/v1"
 	"go.ate.dev/substrate/cmd/ateapi/internal/ateletauth/ateletauthtest"
 	"go.ate.dev/substrate/cmd/ateapi/internal/store"
@@ -91,7 +93,7 @@ func bootstrapFixture(t *testing.T) (*Server, *bootstrapStore, *ateapi.MintSuper
 	kube := fake.NewClientset(&corev1.Node{ObjectMeta: metav1.ObjectMeta{Name: "node-1", UID: types.UID(identity.NodeUID)}},
 		&corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: worker.WorkerPod, Namespace: worker.WorkerNamespace, UID: types.UID(bootstrapWorkerUID)}, Spec: corev1.PodSpec{NodeName: "node-1"}},
 		&corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: identity.PodName, Namespace: identity.Namespace, UID: types.UID(identity.PodUID)}, Spec: corev1.PodSpec{NodeName: "node-1"}})
-	s := New(st, &fakeControl{}, testAteletSPIFFEID, nil, testActorJWTIssuer, newTestJWTPool(t), WithKubernetes(kube))
+	s := New(st, &fakeControl{}, testAteletSPIFFEID, nil, testActorJWTIssuer, newTestJWTPool(t), preview.NewForTest(t), WithKubernetes(kube))
 	return s, st, req, ateletauthtest.ContextWith(ateletauthtest.CertOn(t, "node-1"))
 }
 

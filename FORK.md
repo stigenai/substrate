@@ -266,7 +266,7 @@ new files have no entry: `aws`, `static-worker` and `layerfs-e2e`.
 - **Status:** `fork-only`
 - **Upstream files:** the Terminate response path through the workers, atelet
   and the control plane; the delete workflow; `atepg` and migration
-  `000002_supervisor_termination.sql`; the `Control.ReadSupervisorTermination`
+  `000005_supervisor_termination.sql`; the `Control.ReadSupervisorTermination`
   RPC and its authz rule; the cgroup stop.
 - **Reason:** delete and terminate are fixed steps in the core workflow. The
   receipt must be written in the same transaction as the actor delete.

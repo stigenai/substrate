@@ -120,6 +120,9 @@ type Interface interface {
 	// Each precondition guard is optional: an unset one is not checked.
 	DeleteActor(ctx context.Context, actorRef resources.ActorRef, precondition Precondition) (*ateapi.Actor, error)
 
+	// Fetches immutable proof for one deleted protected actor activation.
+	GetSupervisorTermination(ctx context.Context, actorRef resources.ActorRef, actorUID, activationID string) (*ateapi.SupervisorTerminationReceipt, error)
+
 	// Creates the 1:1 policy subresource for an existing Actor.
 	CreateEgressPolicy(ctx context.Context, actorRef resources.ActorRef, policy *ateapi.EgressPolicy) (*ateapi.EgressPolicy, error)
 	// Fetches an Actor's policy subresource.

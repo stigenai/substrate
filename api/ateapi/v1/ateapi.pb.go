@@ -1740,7 +1740,27 @@ type HttpsRule struct {
 	//
 	// +k8s:optional
 	// +k8s:ifDisabled(EgressClientCertificates)=+k8s:forbidden
-	TlsEffects    *HttpsUpstreamTlsEffects `protobuf:"bytes,4,opt,name=tls_effects,json=tlsEffects,proto3" json:"tls_effects,omitempty"`
+	TlsEffects *HttpsUpstreamTlsEffects `protobuf:"bytes,4,opt,name=tls_effects,json=tlsEffects,proto3" json:"tls_effects,omitempty"`
+	// Request paths the rule applies to. A request matches when its path, up to
+	// any "?", starts with one of the prefixes; no escape is decoded, and the
+	// match is case-sensitive. Empty means all paths. Each prefix must start and
+	// end with "/". Among rules that match the name and port, the rule with the
+	// longest matching prefix decides, and a rule with no prefixes decides only
+	// when no prefixed rule matches. A request whose path has a "." or ".."
+	// segment, an encoded dot ("%2e"), an encoded slash ("%2f"), "%5c" or a
+	// backslash is denied when some prefixed rule matches its name and port. Two
+	// rules for the same name and port may not share a prefix. The TLS
+	// connection is allowed when any rule for its name and port is. Prefixes
+	// select which credential is sent; they are not an authorization boundary,
+	// so the rule with no prefixes must not hold a credential broader than a
+	// scoped one.
+	//
+	// +k8s:optional
+	// +k8s:maxItems=16
+	// +k8s:listType=set
+	// +k8s:eachVal=+k8s:maxLength=1024
+	// +k8s:customValidation # format
+	PathPrefixes  []string `protobuf:"bytes,5,rep,name=path_prefixes,json=pathPrefixes,proto3" json:"path_prefixes,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1799,6 +1819,13 @@ func (x *HttpsRule) GetEffects() *HttpRuleEffects {
 func (x *HttpsRule) GetTlsEffects() *HttpsUpstreamTlsEffects {
 	if x != nil {
 		return x.TlsEffects
+	}
+	return nil
+}
+
+func (x *HttpsRule) GetPathPrefixes() []string {
+	if x != nil {
+		return x.PathPrefixes
 	}
 	return nil
 }
@@ -12648,7 +12675,7 @@ const file_api_ateapi_v1_ateapi_proto_rawDesc = "" +
 	"\bHttpRule\x12\x1c\n" +
 	"\thostnames\x18\x01 \x03(\tR\thostnames\x120\n" +
 	"\x05ports\x18\x02 \x01(\v2\x1a.substrate.ateapi.v1.PortsR\x05ports\x12>\n" +
-	"\aeffects\x18\x03 \x01(\v2$.substrate.ateapi.v1.HttpRuleEffectsR\aeffects\"\x8c\x02\n" +
+	"\aeffects\x18\x03 \x01(\v2$.substrate.ateapi.v1.HttpRuleEffectsR\aeffects\"\xb1\x02\n" +
 	"\tHttpsRule\x12\x1c\n" +
 	"\thostnames\x18\x01 \x03(\tR\thostnames\x120\n" +
 	"\x05ports\x18\x02 \x01(\v2\x1a.substrate.ateapi.v1.PortsR\x05ports\x12>\n" +
@@ -12656,7 +12683,8 @@ const file_api_ateapi_v1_ateapi_proto_rawDesc = "" +
 	"\vtls_effects\x18\x04 \x01(\v2,.substrate.ateapi.v1.HttpsUpstreamTlsEffectsB \x82\xb5\x18\x1c\n" +
 	"\x1a\n" +
 	"\x18EgressClientCertificatesR\n" +
-	"tlsEffects\"v\n" +
+	"tlsEffects\x12#\n" +
+	"\rpath_prefixes\x18\x05 \x03(\tR\fpathPrefixes\"v\n" +
 	"\x17HttpsUpstreamTlsEffects\x12[\n" +
 	"\x12client_certificate\x18\x01 \x01(\v2,.substrate.ateapi.v1.ClientCertificateSourceR\x11clientCertificate\"\xed\x01\n" +
 	"\x17ClientCertificateSource\x12^\n" +

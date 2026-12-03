@@ -1,3 +1,7 @@
+---
+docsite: false
+---
+
 # Spike: LayerFS for the factory manager home
 
 > **Status:** Spike report, 2026-11-09. Research only. It changes no code, no

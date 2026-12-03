@@ -37,13 +37,14 @@ if (( $# > 1 )); then
   exit 2
 fi
 
-# Compare against the merge base, so a breaking change that landed on main
-# separately is not reported against this branch. When no ref is given, check
-# upstream/main, origin/main, and main, and keep the newest merge base so a
-# stale fork or local main does not win.
+# Compare against the merge base to check changes from this branch.
+# Use the pull request target on GitHub. For local runs without a base ref,
+# use the newest merge base from upstream/main, origin/main, and main.
 BASELINE=""
 if (( $# == 1 )); then
   BASELINE="$(git merge-base HEAD "$1")"
+elif [[ -n "${GITHUB_BASE_REF:-}" ]]; then
+  BASELINE="$(git merge-base HEAD "origin/${GITHUB_BASE_REF}")"
 else
   for CANDIDATE in upstream/main origin/main main; do
     if ! MB="$(git merge-base HEAD "${CANDIDATE}" 2>/dev/null)"; then

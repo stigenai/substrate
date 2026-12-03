@@ -1,3 +1,7 @@
+---
+docsite: false
+---
+
 # Static isolated native worker registration
 
 The isolated Fabriek candidate plane uses one Deployment with no WorkerPool CR

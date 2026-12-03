@@ -1,3 +1,7 @@
+---
+docsite: false
+---
+
 # Protected supervisor termination verification
 
 This is the record of verification run on the fork before it moved to upstream

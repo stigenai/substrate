@@ -175,9 +175,19 @@ func typeName(schema apiextensionsv1.JSONSchemaProps) (string, error) {
 	case schema.XIntOrString:
 		return "int-or-string", nil
 	case schema.Items != nil && schema.Items.Schema != nil:
-		elem, err := elemTypeName(*schema.Items.Schema)
+		item := *schema.Items.Schema
+		values := item.Enum
+		item.Enum = nil
+		elem, err := elemTypeName(item)
 		if err != nil {
 			return "", err
+		}
+		if len(values) > 0 {
+			var names []string
+			for _, value := range values {
+				names = append(names, string(value.Raw))
+			}
+			elem += " (each item: " + strings.Join(names, ", ") + ")"
 		}
 		return "[]" + elem, nil
 	case schema.AdditionalProperties != nil && schema.AdditionalProperties.Schema != nil:
@@ -195,8 +205,7 @@ func typeName(schema apiextensionsv1.JSONSchemaProps) (string, error) {
 	}
 }
 
-// elemTypeName names the type of a list's items or a map's values. Field
-// has no place for their enum or default, so either is an error.
+// elemTypeName rejects defaults and any enum that the caller cannot display.
 func elemTypeName(schema apiextensionsv1.JSONSchemaProps) (string, error) {
 	if len(schema.Enum) > 0 || schema.Default != nil {
 		return "", errors.New("sets an enum or default on its items or values")

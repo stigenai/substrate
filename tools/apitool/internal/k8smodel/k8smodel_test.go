@@ -73,6 +73,11 @@ spec:
                   type: string
               quantity:
                 x-kubernetes-int-or-string: true
+              states:
+                type: array
+                items:
+                  type: string
+                  enum: [ready, stopped]
               items:
                 description: items lists the parts.
                 type: array
@@ -141,6 +146,7 @@ func TestBuild(t *testing.T) {
 					{Name: "labels", Type: "map[string]string", Doc: "Label is one label."},
 					{Name: "limits", Type: "map[string]object", Fields: []k8smodel.Field{{Name: "max", Type: "integer"}}},
 					{Name: "quantity", Type: "int-or-string"},
+					{Name: "states", Type: `[]string (each item: "ready", "stopped")`},
 				},
 			}},
 		},

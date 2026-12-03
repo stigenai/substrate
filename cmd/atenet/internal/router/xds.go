@@ -762,6 +762,7 @@ func (x *XdsServer) buildUpstreamTransportSocket() *corev3.TransportSocket {
 	}
 
 	commonTls := &tlsv3.CommonTlsContext{
+		TlsParams: pqcTlsParams(),
 		TlsCertificateSdsSecretConfigs: []*tlsv3.SdsSecretConfig{
 			{
 				Name:      UpstreamCertSecretName,
@@ -1507,6 +1508,15 @@ func dualStackAdditionalAddresses(port int) []*listenerv3.AdditionalAddress {
 	}
 }
 
+// pqcTlsParams offers the X25519MLKEM768 post-quantum hybrid key exchange
+// first. Envoy v1.39 defaults to X25519 and P-256 only. The classical curves
+// stay in the list so peers without ML-KEM still connect.
+func pqcTlsParams() *tlsv3.TlsParameters {
+	return &tlsv3.TlsParameters{
+		EcdhCurves: []string{"X25519MLKEM768", "X25519", "P-256"},
+	}
+}
+
 // buildDownstreamTlsTransportSocket returns the downstream TLS transport
 // socket shared by every TLS-terminating listener: it serves the SDS-fetched
 // certificate at HTTPSCertSecretName (see buildTlsSecret), which UpdateSnapshot
@@ -1533,6 +1543,7 @@ func (x *XdsServer) buildDownstreamTlsTransportSocket(alpnProtocols []string) *c
 		RequireClientCertificate: wrapperspb.Bool(true),
 		CommonTlsContext: &tlsv3.CommonTlsContext{
 			AlpnProtocols: alpnProtocols,
+			TlsParams:     pqcTlsParams(),
 			TlsCertificateSdsSecretConfigs: []*tlsv3.SdsSecretConfig{
 				{
 					Name:      HTTPSCertSecretName,

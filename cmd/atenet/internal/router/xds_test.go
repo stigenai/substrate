@@ -875,6 +875,7 @@ func TestUpstreamTransportSocket_DeliversCertsOverSds(t *testing.T) {
 		t.Fatalf("Failed to unmarshal UpstreamTlsContext: %v", err)
 	}
 	common := utc.GetCommonTlsContext()
+	assertPQCCurves(t, "upstream", common)
 
 	if got := common.GetTlsCertificates(); len(got) != 0 {
 		t.Errorf("Expected no inline TlsCertificates, got %d", len(got))
@@ -1585,6 +1586,37 @@ func downstreamTLS(t *testing.T, raw any) *tlsv3.DownstreamTlsContext {
 		t.Fatalf("Failed to unmarshal DownstreamTlsContext: %v", err)
 	}
 	return dtc
+}
+
+// assertPQCCurves checks the post-quantum hybrid group is offered first, with
+// classical fallbacks so peers without ML-KEM still connect.
+func assertPQCCurves(t *testing.T, what string, common *tlsv3.CommonTlsContext) {
+	t.Helper()
+	want := []string{"X25519MLKEM768", "X25519", "P-256"}
+	got := common.GetTlsParams().GetEcdhCurves()
+	if !slices.Equal(got, want) {
+		t.Errorf("%s ecdh_curves = %v, want %v", what, got, want)
+	}
+}
+
+// TestXdsServer_DownstreamPQCCurves pins X25519MLKEM768 on both TLS-terminating
+// listeners.
+func TestXdsServer_DownstreamPQCCurves(t *testing.T) {
+	server := NewXdsServer(18000)
+	server.SetConfig(50053, "127.0.0.1")
+	setIngressTLS(server)
+	server.SetConnectTLSPort(8444)
+	if err := server.UpdateSnapshot(); err != nil {
+		t.Fatalf("UpdateSnapshot failed: %v", err)
+	}
+	res, err := server.snapshot.GetSnapshot(NodeID)
+	if err != nil {
+		t.Fatalf("Failed to get snapshot: %v", err)
+	}
+	listeners := res.(*cachev3.Snapshot).GetResources(resourcev3.ListenerType)
+	for _, name := range []string{IngressHTTPSListener, "connect_terminate_tls"} {
+		assertPQCCurves(t, name, downstreamTLS(t, listeners[name]).GetCommonTlsContext())
+	}
 }
 
 // TestXdsServer_ALPN pins the per-listener ALPN contract. The HTTPS ingress

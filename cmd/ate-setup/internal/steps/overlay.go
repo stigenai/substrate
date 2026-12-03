@@ -531,6 +531,7 @@ func emitAdditionalEgressExtprocCluster(address, port, serverName string) string
         tls_params:
           tls_minimum_protocol_version: TLSv1_3
           tls_maximum_protocol_version: TLSv1_3
+          ecdh_curves: [X25519MLKEM768, X25519, P-256]
         tls_certificate_sds_secret_configs:
         - name: podidentity_client_cert
           sds_config:

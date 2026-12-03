@@ -630,6 +630,15 @@ func fetchOnce(ctx context.Context, client *http.Client, url string) error {
 }
 
 func main() {
+	if len(os.Args) == 2 && os.Args[1] == "fuse-mount" {
+		size, err := mountFUSE()
+		if err != "" {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		fmt.Println(size)
+		return
+	}
 	if len(os.Args) == 4 && os.Args[1] == "filesystem-child" {
 		if err := filesystemChild(os.Args[2], os.Args[3]); err != nil {
 			fmt.Fprintln(os.Stderr, err)

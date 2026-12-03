@@ -229,6 +229,22 @@ func TestTheNFSDriverConfigEnablesTLSAgainstTheControllerService(t *testing.T) {
 	}
 }
 
+// The CSI NFS Envoy offers the post-quantum hybrid key exchange, as the atenet egress contexts do.
+// The setup script must carry the same curves.
+func TestTheNFSEnvoyOffersPostQuantumCurves(t *testing.T) {
+	const want = "ecdh_curves: [X25519MLKEM768, X25519, P-256]"
+	if got := csiNFSEnvoyConfigMap("spiffe://example/sa/ate-api-server"); !strings.Contains(got, want) {
+		t.Errorf("csiNFSEnvoyConfigMap lacks %q", want)
+	}
+	script, err := os.ReadFile(filepath.Join(repoRoot(t), "hack", "setup-csi-nfs-kind.sh"))
+	if err != nil {
+		t.Fatalf("reading the shell setup: %v", err)
+	}
+	if !strings.Contains(string(script), want) {
+		t.Errorf("hack/setup-csi-nfs-kind.sh lacks %q", want)
+	}
+}
+
 // hack/setup-csi-nfs-kind.sh is the same install by hand and must keep the same security decisions.
 func TestTheNFSShellSetupMatchesTheGoSetup(t *testing.T) {
 	script, err := os.ReadFile(filepath.Join(repoRoot(t), "hack", "setup-csi-nfs-kind.sh"))

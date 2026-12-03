@@ -391,6 +391,7 @@ func TestTrackerDetachTimer(t *testing.T) {
 	store := newFakeSnapshotStore()
 	tr := newIdleTestTracker(t, store)
 	tr.CommitLocal(trackedActorUID, testRef("s1", 1, tr.clock.Now()))
+	startDue := detachDueOf(tr, trackedActorUID)
 
 	endStart, err := tr.BeginStart(t.Context(), trackedActorUID)
 	if err != nil {
@@ -403,6 +404,10 @@ func TestTrackerDetachTimer(t *testing.T) {
 	if due := detachDueOf(tr, trackedActorUID); !due.IsZero() {
 		t.Fatalf("detachDue after the start = %v, want zero whether or not it succeeded", due)
 	}
+
+	// Drain the queue entry from s1 before s2 adds a new deadline.
+	stepTo(tr, startDue)
+	processNext(t, tr, opDetach)
 
 	tr.CommitLocal(trackedActorUID, testRef("s2", 2, tr.clock.Now()))
 	due := detachDueOf(tr, trackedActorUID)

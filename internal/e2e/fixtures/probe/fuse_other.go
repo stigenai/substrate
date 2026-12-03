@@ -21,3 +21,7 @@ import "net/http"
 func fuseProbe(w http.ResponseWriter, _ *http.Request) {
 	http.Error(w, "FUSE probe needs Linux", http.StatusNotImplemented)
 }
+
+func mountFUSE() (int64, string) {
+	return 0, "FUSE probe needs Linux"
+}

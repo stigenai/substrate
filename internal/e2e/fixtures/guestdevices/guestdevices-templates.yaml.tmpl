@@ -12,8 +12,8 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 # The guestdevices fixture's ActorTemplates: protojson-shaped
-# ateapi.ActorTemplate documents. Both run the probe with SYS_ADMIN, which a
-# FUSE mount needs. They differ only in the pool they select, so the result
+# ateapi.ActorTemplate documents. Both run the same probe.
+# They differ only in the pool they select, so the result
 # depends only on the pool's guestDevices.
 
 metadata:
@@ -26,9 +26,6 @@ containers:
 - name: probe
   image: ko://go.ate.dev/substrate/internal/e2e/fixtures/probe
   command: ["/ko-app/probe"]
-  securityContext:
-    capabilities:
-      add: ["SYS_ADMIN"]
   wakeupProbe:
     httpGet:
       path: /healthz
@@ -51,9 +48,6 @@ containers:
 - name: probe
   image: ko://go.ate.dev/substrate/internal/e2e/fixtures/probe
   command: ["/ko-app/probe"]
-  securityContext:
-    capabilities:
-      add: ["SYS_ADMIN"]
   wakeupProbe:
     httpGet:
       path: /healthz

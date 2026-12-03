@@ -21,6 +21,10 @@ import (
 	"fmt"
 	"net/http"
 	"os"
+	"os/exec"
+	"strconv"
+	"strings"
+	"syscall"
 	"time"
 
 	"golang.org/x/sys/unix"
@@ -46,14 +50,28 @@ type fuseResponse struct {
 
 // fuseProbe stats /dev/fuse. If it is a char device, it mounts a FUSE
 // filesystem, stats the mount root and unmounts it again.
-func fuseProbe(w http.ResponseWriter, _ *http.Request) {
+func fuseProbe(w http.ResponseWriter, r *http.Request) {
 	var out fuseResponse
 	var st unix.Stat_t
 	if err := unix.Stat(fuseDevice, &st); err == nil && st.Mode&unix.S_IFMT == unix.S_IFCHR {
 		out.Exists = true
 		out.Major, out.Minor = unix.Major(st.Rdev), unix.Minor(st.Rdev)
-		out.RootSize, out.Error = mountFUSE()
-		out.Mounted = out.Error == ""
+		// Mount with privileges scoped to the child's user namespace.
+		cmd := exec.CommandContext(r.Context(), "/proc/self/exe", "fuse-mount")
+		cmd.SysProcAttr = &syscall.SysProcAttr{
+			Cloneflags:  syscall.CLONE_NEWUSER | syscall.CLONE_NEWNS,
+			UidMappings: []syscall.SysProcIDMap{{ContainerID: 0, HostID: os.Geteuid(), Size: 1}},
+			GidMappings: []syscall.SysProcIDMap{{ContainerID: 0, HostID: os.Getegid(), Size: 1}},
+		}
+		output, err := cmd.CombinedOutput()
+		if err != nil {
+			out.Error = fmt.Sprintf("fuse-mount: %v: %s", err, strings.TrimSpace(string(output)))
+		} else if size, err := strconv.ParseInt(strings.TrimSpace(string(output)), 10, 64); err != nil {
+			out.Error = err.Error()
+		} else {
+			out.RootSize = size
+			out.Mounted = true
+		}
 	}
 	writeJSON(w, out)
 }

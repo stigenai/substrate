@@ -65,9 +65,9 @@ func TestGuestDevicesRefusedOnGvisor(t *testing.T) {
 	}
 }
 
-// TestGuestDeviceFUSE resumes an actor with SYS_ADMIN on a microVM pool with
-// guestDevices: [fuse], and one on a pool without it. The probe inside each
-// actor reports /dev/fuse and mounts a FUSE filesystem that it serves itself.
+// TestGuestDeviceFUSE resumes one actor on a microVM pool with
+// guestDevices: [fuse], and one on a pool without it. The probe reports
+// /dev/fuse and mounts its FUSE filesystem in a private mount namespace.
 func TestGuestDeviceFUSE(t *testing.T) {
 	if !e2e.IsMicroVM() {
 		t.Skip("guestDevices is microVM only; TestGuestDevicesRefusedOnGvisor covers gvisor")

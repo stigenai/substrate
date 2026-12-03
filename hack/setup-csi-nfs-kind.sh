@@ -78,6 +78,8 @@ data:
               "@type": type.googleapis.com/envoy.extensions.transport_sockets.tls.v3.DownstreamTlsContext
               require_client_certificate: true
               common_tls_context:
+                tls_params:
+                  ecdh_curves: [X25519MLKEM768, X25519, P-256]
                 alpn_protocols:
                 - h2
                 tls_certificate_sds_secret_configs:

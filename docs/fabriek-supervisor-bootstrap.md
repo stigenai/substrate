@@ -1,3 +1,7 @@
+---
+docsite: false
+---
+
 # Fabriek supervisor bootstrap
 
 This opt-in platform boundary authenticates one native supervisor activation. It

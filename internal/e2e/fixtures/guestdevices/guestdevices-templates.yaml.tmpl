@@ -12,8 +12,9 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 # The guestdevices fixture's ActorTemplates: protojson-shaped
-# ateapi.ActorTemplate documents. Both run the probe with SYS_ADMIN, which a
-# FUSE mount needs. They differ only in the pool they select, so the result
+# ateapi.ActorTemplate documents. Both run the same probe with SETFCAP.
+# The kernel needs SETFCAP to map the actor's root UID into the child namespace.
+# They differ only in the pool they select, so the result
 # depends only on the pool's guestDevices.
 
 metadata:
@@ -28,7 +29,7 @@ containers:
   command: ["/ko-app/probe"]
   securityContext:
     capabilities:
-      add: ["SYS_ADMIN"]
+      add: ["SETFCAP"]
   wakeupProbe:
     httpGet:
       path: /healthz
@@ -53,7 +54,7 @@ containers:
   command: ["/ko-app/probe"]
   securityContext:
     capabilities:
-      add: ["SYS_ADMIN"]
+      add: ["SETFCAP"]
   wakeupProbe:
     httpGet:
       path: /healthz

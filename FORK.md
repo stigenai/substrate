@@ -227,14 +227,8 @@ new files have no entry: `aws`, `static-worker` and `layerfs-e2e`.
 - **Upstream files:** `manifests/ate-install/atenet-egress.yaml` and
   `egresspolicymanifest_test.go`.
 - **Reason:** Envoy offers a cached TLS session to a different SNI. Origins
-  behind Cloudflare then return 503. `max_session_keys: 0` on the two upstream
+  behind Cloudflare then return 503. `max_session_keys: 0` on the three upstream
   TLS clusters stops this.
-- **Rebase:** after v1.0.1, upstream added the TLS cluster
-  `egress_forward_proxy_websocket` (upstream #3985). On a base that has this
-  cluster, set `max_session_keys: 0` on it too. Also add it to the cluster list
-  in `TestEgressManifestsDisableUpstreamSessionResumption` and in
-  `upstreamTLSClusters`. If you do not, the manifest test fails. The branch
-  `up/egress-tls-pools` has the change.
 - **Upstream:** issue #3805 and PR #1764 are open. Comment on the issue. Do not
   open a new PR.
 - **Remove when:** upstream sets `max_session_keys: 0`, or Envoy keys the
@@ -280,3 +274,34 @@ new files have no entry: `aws`, `static-worker` and `layerfs-e2e`.
   receipt must be written in the same transaction as the actor delete.
 - **Remove when:** upstream adds a verified stop or a deletion receipt, or we
   stop using protected actors.
+
+### pqc-mlkem
+
+- **Status:** `candidate`
+- **Upstream files:** `manifests/ate-install/atenet-egress.yaml`,
+  `cmd/atenet/internal/router/xds.go`, `cmd/ate-setup/internal/steps/csi.go`
+  and `overlay.go`, `hack/setup-csi-nfs-kind.sh`, and their tests and docs.
+- **Reason:** the egress and CSI NFS Envoy TLS offer the hybrid key exchange
+  `X25519MLKEM768` first, then `X25519` and `P-256`.
+- **Remove when:** upstream offers `X25519MLKEM768`.
+
+### apitool-enums
+
+- **Status:** `candidate`
+- **Upstream files:** `tools/apitool/internal/k8smodel/k8smodel.go` and its
+  test.
+- **Reason:** the API reference does not show the enum values of CRD list
+  items.
+- **Remove when:** upstream merges it.
+
+## Proto fields and migrations
+
+Upstream v1.1.0 took numbers that the fork used on v1.0.1. The fork now uses:
+
+| Message or directory | Fork number | Upstream number |
+|---|---|---|
+| `HttpsRule.path_prefixes`, `HttpsRule.paths` | 5, 6 | 4 is `tls_effects` |
+| `ActorStatus.supervisor_activation`, `supervisor_stop`, `supervisor_stop_node` | 9, 10, 11 | 8 is `external_volumes` |
+| `atepg` migration `supervisor_termination` | 000005 | 000002 is `csi_drivers` |
+
+Before a new fork release, pick the next free numbers above upstream.

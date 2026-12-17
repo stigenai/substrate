@@ -27,6 +27,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -272,6 +273,9 @@ func main() {
 	if err := validateImageCacheGCFlags(); err != nil {
 		serverboot.Fatal(ctx, "Invalid image cache GC flags", err)
 	}
+	if err := validateActorDirSweepFlags(); err != nil {
+		serverboot.Fatal(ctx, "Invalid actor directory sweep flags", err)
+	}
 	if err := validateSandboxAssetCacheFlags(); err != nil {
 		serverboot.Fatal(ctx, "Invalid sandbox asset cache flags", err)
 	}
@@ -463,6 +467,9 @@ func main() {
 	store.s = wmService
 	snapshots.Start()
 	go systemInfoVolumes.run(ctx)
+	if *actorDirSweepPeriod > 0 {
+		go newActorDirSweeper(wmService, workerService, clock.RealClock{}).run(ctx)
+	}
 
 	herderCaller, err := spiffeid.FromString(*herderAllowedSPIFFEID)
 	if err != nil {
@@ -750,6 +757,11 @@ type Atelet struct {
 	snapshots *snapshottracker.Tracker
 	// actorLocks serializes lifecycle RPCs per actor.
 	actorLocks actorlock.Locks
+	// lockSeq counts the lockActor acquisitions and releases. lockSeqOf holds
+	// the count at each actor's latest one, which the actor directory sweep
+	// reads.
+	lockSeq   atomic.Int64
+	lockSeqOf sync.Map // actor UID -> int64
 	// workerActorJWTs mints the JWT every snapshot transfer carries.
 	workerActorJWTs *workerActorJWTs
 
@@ -778,7 +790,25 @@ func (s *Atelet) lockActor(ctx context.Context, actorUID string) (func(), error)
 	if !s.actorLocks.Lock(ctx, actorUID) {
 		return nil, fmt.Errorf("gave up waiting for the actor's lock: %w", ctx.Err())
 	}
-	return func() { s.actorLocks.Unlock(actorUID) }, nil
+	s.noteLockSeq(actorUID)
+	return func() {
+		s.noteLockSeq(actorUID)
+		s.actorLocks.Unlock(actorUID)
+	}, nil
+}
+
+// noteLockSeq records that a lifecycle RPC took or released the actor's lock.
+// ponytail: an entry stays until atelet restarts, one per actor that had an
+// RPC; prune it if the count of actors per node grows large.
+func (s *Atelet) noteLockSeq(actorUID string) {
+	s.lockSeqOf.Store(actorUID, s.lockSeq.Add(1))
+}
+
+// lockedSince reports whether a lifecycle RPC took or released the actor's
+// lock after the lockSeq count was seq.
+func (s *Atelet) lockedSince(actorUID string, seq int64) bool {
+	v, ok := s.lockSeqOf.Load(actorUID)
+	return ok && v.(int64) > seq
 }
 
 // NewService creates a new WorkersManagerService.

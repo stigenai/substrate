@@ -1,0 +1,340 @@
+// Copyright 2026 The Agent Substrate Authors
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//      http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+package main
+
+import (
+	"context"
+	"errors"
+	"os"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"go.ate.dev/substrate/api/ateapi/v1"
+	"go.ate.dev/substrate/cmd/atelet/internal/ateletpath"
+	"go.ate.dev/substrate/cmd/atelet/internal/snapshottracker"
+	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
+	"k8s.io/utils/clock"
+	clocktesting "k8s.io/utils/clock/testing"
+)
+
+const (
+	sweepUIDA = "1b4e28ba-2fa1-4d3b-a0b5-40c7f2d9e111"
+	sweepUIDB = "2c5f39cb-3fb2-4e4c-b1c6-51d8a3eaf222"
+)
+
+// fakeNodeActors answers ReadNodeActors as the control plane would.
+type fakeNodeActors struct {
+	ateapi.WorkerServiceClient
+	uids  []string
+	err   error
+	calls chan struct{}
+	// onRead runs inside the call, as an RPC that races the sweep would.
+	onRead func()
+}
+
+func (f *fakeNodeActors) ReadNodeActors(_ context.Context, _ *ateapi.ReadNodeActorsRequest, _ ...grpc.CallOption) (*ateapi.ReadNodeActorsResponse, error) {
+	if f.calls != nil {
+		f.calls <- struct{}{}
+	}
+	if f.onRead != nil {
+		f.onRead()
+	}
+	if f.err != nil {
+		return nil, f.err
+	}
+	return &ateapi.ReadNodeActorsResponse{ActorUids: f.uids}, nil
+}
+
+var sweepStart = time.Date(2026, 12, 17, 12, 0, 0, 0, time.UTC)
+
+// seedActorDirs creates the directories of the actor in both trees, as a Run
+// and a Checkpoint leave them, last changed age before sweepStart. A name that
+// is not a UUID is created as given.
+func seedActorDirs(t *testing.T, uid string, age time.Duration, trees ...string) {
+	t.Helper()
+	for _, tree := range trees {
+		dir := ateletpath.ActorPath(uid)
+		if tree == "snapshots" {
+			dir = ateletpath.ActorSnapshotPath(uid)
+		}
+		file := filepath.Join(dir, "data", "f")
+		if err := os.MkdirAll(filepath.Dir(file), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(file, []byte("x"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		when := sweepStart.Add(-age)
+		for _, p := range []string{file, filepath.Dir(file), dir} {
+			if err := os.Chtimes(p, when, when); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+}
+
+func pathExists(t *testing.T, path string) bool {
+	t.Helper()
+	_, err := os.Lstat(path)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		t.Fatal(err)
+	}
+	return err == nil
+}
+
+func newTestSweeper(t *testing.T, workers *fakeNodeActors, dryRun bool) (*actorDirSweeper, *Atelet) {
+	t.Helper()
+	s := &Atelet{snapshots: snapshottracker.New(t.Context(), nil, clock.RealClock{})}
+	return &actorDirSweeper{
+		atelet:  s,
+		workers: workers,
+		clock:   clocktesting.NewFakeClock(sweepStart),
+		period:  10 * time.Minute,
+		minAge:  time.Hour,
+		dryRun:  dryRun,
+	}, s
+}
+
+func TestActorDirSweep(t *testing.T) {
+	const old = 2 * time.Hour
+	both := []string{"actors", "snapshots"}
+	tests := []struct {
+		name string
+		// seed creates the node's directories.
+		seed func(t *testing.T)
+		// workers is the control plane's answer.
+		workers *fakeNodeActors
+		dryRun  bool
+		// prepare, if set, runs before the pass.
+		prepare     func(s *Atelet, w *fakeNodeActors)
+		wantRemoved bool
+		// extra, if set, checks the node after the pass.
+		extra func(t *testing.T)
+	}{
+		{
+			name:        "unplaced and old",
+			seed:        func(t *testing.T) { seedActorDirs(t, sweepUIDA, old, both...) },
+			workers:     &fakeNodeActors{},
+			wantRemoved: true,
+		},
+		{
+			name:        "only the snapshots directory",
+			seed:        func(t *testing.T) { seedActorDirs(t, sweepUIDA, old, "snapshots") },
+			workers:     &fakeNodeActors{},
+			wantRemoved: true,
+		},
+		{
+			name:    "placed",
+			seed:    func(t *testing.T) { seedActorDirs(t, sweepUIDA, old, both...) },
+			workers: &fakeNodeActors{uids: []string{sweepUIDA}},
+		},
+		{
+			name:    "unplaced and young",
+			seed:    func(t *testing.T) { seedActorDirs(t, sweepUIDA, time.Minute, both...) },
+			workers: &fakeNodeActors{},
+		},
+		{
+			name: "one young file keeps the directory",
+			seed: func(t *testing.T) {
+				seedActorDirs(t, sweepUIDA, old, both...)
+				p := filepath.Join(ateletpath.ActorPath(sweepUIDA), "fresh")
+				if err := os.WriteFile(p, nil, 0o644); err != nil {
+					t.Fatal(err)
+				}
+				when := sweepStart.Add(-time.Minute)
+				if err := os.Chtimes(p, when, when); err != nil {
+					t.Fatal(err)
+				}
+			},
+			workers: &fakeNodeActors{},
+		},
+		{
+			name:    "read fails",
+			seed:    func(t *testing.T) { seedActorDirs(t, sweepUIDA, old, both...) },
+			workers: &fakeNodeActors{err: status.Error(codes.Unavailable, "down")},
+		},
+		{
+			name:    "older ateapi without the RPC",
+			seed:    func(t *testing.T) { seedActorDirs(t, sweepUIDA, old, both...) },
+			workers: &fakeNodeActors{err: status.Error(codes.Unimplemented, "unknown method")},
+		},
+		{
+			name:    "name is not a UUID",
+			seed:    func(t *testing.T) { seedActorDirs(t, "not-an-actor", old, both...) },
+			workers: &fakeNodeActors{},
+		},
+		{
+			name:    "dry run",
+			seed:    func(t *testing.T) { seedActorDirs(t, sweepUIDA, old, both...) },
+			workers: &fakeNodeActors{},
+			dryRun:  true,
+		},
+		{
+			name: "RPC locked the actor during the pass",
+			seed: func(t *testing.T) { seedActorDirs(t, sweepUIDA, old, both...) },
+			prepare: func(s *Atelet, w *fakeNodeActors) {
+				w.onRead = func() {
+					unlock, err := s.lockActor(context.Background(), sweepUIDA)
+					if err != nil {
+						panic(err)
+					}
+					unlock()
+				}
+			},
+			workers: &fakeNodeActors{},
+		},
+		{
+			name: "RPC in flight when the pass starts",
+			seed: func(t *testing.T) { seedActorDirs(t, sweepUIDA, old, both...) },
+			prepare: func(s *Atelet, w *fakeNodeActors) {
+				unlock, err := s.lockActor(context.Background(), sweepUIDA)
+				if err != nil {
+					panic(err)
+				}
+				w.onRead = func() { go unlock() }
+			},
+			workers: &fakeNodeActors{},
+		},
+		{
+			name: "volume still mounted",
+			seed: func(t *testing.T) {
+				seedActorDirs(t, sweepUIDA, old, both...)
+				p := filepath.Join(ateletpath.ExternalVolumeMountsDir(sweepUIDA), "vol", "data")
+				if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(p, []byte("keep"), 0o644); err != nil {
+					t.Fatal(err)
+				}
+				when := sweepStart.Add(-old)
+				for _, q := range []string{filepath.Dir(p), filepath.Dir(filepath.Dir(p)), ateletpath.ActorPath(sweepUIDA)} {
+					if err := os.Chtimes(q, when, when); err != nil {
+						t.Fatal(err)
+					}
+				}
+			},
+			workers: &fakeNodeActors{},
+			extra: func(t *testing.T) {
+				p := filepath.Join(ateletpath.ExternalVolumeMountsDir(sweepUIDA), "vol", "data")
+				if b, err := os.ReadFile(p); err != nil || string(b) != "keep" {
+					t.Errorf("mount content = %q, %v; want it intact", b, err)
+				}
+			},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			useTempNodeDirs(t)
+			tt.seed(t)
+			sw, s := newTestSweeper(t, tt.workers, tt.dryRun)
+			if tt.prepare != nil {
+				tt.prepare(s, tt.workers)
+			}
+			var seeded []string
+			for _, uid := range []string{sweepUIDA, "not-an-actor"} {
+				for _, p := range []string{ateletpath.ActorPath(uid), ateletpath.ActorSnapshotPath(uid)} {
+					if pathExists(t, p) {
+						seeded = append(seeded, p)
+					}
+				}
+			}
+			if len(seeded) == 0 {
+				t.Fatal("seeded nothing")
+			}
+			sw.pass(t.Context())
+			for _, p := range seeded {
+				if got := pathExists(t, p); got == tt.wantRemoved {
+					t.Errorf("%s exists = %v, want %v", p, got, !tt.wantRemoved)
+				}
+			}
+			if tt.extra != nil {
+				tt.extra(t)
+			}
+		})
+	}
+}
+
+// An actor whose worker pod died while its atelet was down, and which then
+// restored on another node: once ateapi no longer places it here, a pass
+// removes its directories and leaves those of an actor that is still placed.
+func TestActorDirSweep_ActorMovedWhileAteletDown(t *testing.T) {
+	useTempNodeDirs(t)
+	seedActorDirs(t, sweepUIDA, 5*time.Minute, "actors", "snapshots")
+	seedActorDirs(t, sweepUIDB, 5*time.Minute, "actors", "snapshots")
+	workers := &fakeNodeActors{uids: []string{sweepUIDA, sweepUIDB}}
+	sw, _ := newTestSweeper(t, workers, false)
+
+	// A is released, reverted and resumed on node B.
+	workers.uids = []string{sweepUIDB}
+	fake := sw.clock.(*clocktesting.FakeClock)
+	sw.pass(t.Context())
+	if !pathExists(t, ateletpath.ActorPath(sweepUIDA)) {
+		t.Fatal("directories removed inside the minimum age")
+	}
+	fake.Step(2 * time.Hour)
+	sw.pass(t.Context())
+
+	for _, p := range []string{ateletpath.ActorPath(sweepUIDA), ateletpath.ActorSnapshotPath(sweepUIDA)} {
+		if pathExists(t, p) {
+			t.Errorf("%s exists, want it removed", p)
+		}
+	}
+	for _, p := range []string{ateletpath.ActorPath(sweepUIDB), ateletpath.ActorSnapshotPath(sweepUIDB)} {
+		if !pathExists(t, p) {
+			t.Errorf("%s was removed, want it kept", p)
+		}
+	}
+}
+
+func TestActorDirSweep_RunsAtStart(t *testing.T) {
+	useTempNodeDirs(t)
+	workers := &fakeNodeActors{calls: make(chan struct{}, 4)}
+	sw, _ := newTestSweeper(t, workers, false)
+	ctx, cancel := context.WithCancel(t.Context())
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		sw.run(ctx)
+	}()
+	<-workers.calls
+	cancel()
+	<-done
+}
+
+func TestValidateActorDirSweepFlags(t *testing.T) {
+	tests := []struct {
+		name           string
+		period, minAge time.Duration
+		wantErr        bool
+	}{
+		{"defaults", 10 * time.Minute, time.Hour, false},
+		{"period 0 disables", 0, time.Hour, false},
+		{"negative period", -time.Second, time.Hour, true},
+		{"negative min age", time.Minute, -time.Second, true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			origP, origA := *actorDirSweepPeriod, *actorDirSweepMinAge
+			t.Cleanup(func() { *actorDirSweepPeriod, *actorDirSweepMinAge = origP, origA })
+			*actorDirSweepPeriod, *actorDirSweepMinAge = tt.period, tt.minAge
+			if err := validateActorDirSweepFlags(); (err != nil) != tt.wantErr {
+				t.Errorf("validateActorDirSweepFlags() = %v, wantErr %v", err, tt.wantErr)
+			}
+		})
+	}
+}

@@ -294,6 +294,21 @@ new files have no entry: `aws`, `static-worker` and `layerfs-e2e`.
   items.
 - **Remove when:** upstream merges it.
 
+### atelet-orphan-sweep
+
+- **Status:** `candidate`
+- **Upstream files:** `api/ateapi/v1/ateapi.proto` and the generated code,
+  `cmd/ateapi/internal/authz/registry.go` and `cmd/atelet/main.go`.
+- **Reason:** the control plane can clear the node of an actor while its atelet
+  is down. Nothing then deletes the actor and snapshot directories on that
+  node, and they fill `/var/lib/ate`. atelet reads its actors with
+  `WorkerService.ReadNodeActors` and removes the other directories.
+- **Rollout:** roll `ateapi` first. An atelet with an older `ateapi` gets
+  `Unimplemented` and removes nothing. Start with
+  `--actor-dir-sweep-dry-run=true`. `--actor-dir-sweep-period=0` turns the
+  sweep off.
+- **Remove when:** upstream merges it, or adds its own sweep.
+
 ## Proto fields and migrations
 
 Upstream v1.1.0 took numbers that the fork used on v1.0.1. The fork now uses:

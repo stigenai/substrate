@@ -3789,6 +3789,15 @@ service WorkerService {
   // fails on its own if the sandbox is gone. Authorized like
   // RequestActorSuspend.
   rpc ReportActorCrashed(ReportActorCrashedRequest) returns (ReportActorCrashedResponse);
+
+  // ReadNodeActors lists the UIDs of the Actors the control plane places on
+  // the caller's node, in any state: those with a node assignment or a Worker
+  // assignment on it. atelet reads it to find the actor directories on its
+  // node that no Actor owns.
+  //
+  // atelet calls this with its own client certificate. The node comes from
+  // the certificate, so a caller sees only its own node's Actors. Read-only.
+  rpc ReadNodeActors(ReadNodeActorsRequest) returns (ReadNodeActorsResponse);
 }
 
 message AcquireWorkerEpochRequest {
@@ -4082,6 +4091,13 @@ message ReportActorSnapshotStateRequest {
 }
 
 message ReportActorSnapshotStateResponse {}
+
+message ReadNodeActorsRequest {}
+
+message ReadNodeActorsResponse {
+  // The UIDs of the Actors placed on the caller's node.
+  repeated string actor_uids = 1;
+}
 
 // ActorSnapshotState is what atelet holds for one Actor on its node. It
 // mirrors atelet's ActorSnapshotState, flattened: atelet's SnapshotReport

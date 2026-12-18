@@ -2384,6 +2384,7 @@ const (
 	WorkerService_RequestActorSuspend_FullMethodName        = "/substrate.ateapi.v1.WorkerService/RequestActorSuspend"
 	WorkerService_ReportActorSnapshotState_FullMethodName   = "/substrate.ateapi.v1.WorkerService/ReportActorSnapshotState"
 	WorkerService_ReportActorCrashed_FullMethodName         = "/substrate.ateapi.v1.WorkerService/ReportActorCrashed"
+	WorkerService_ReadNodeActors_FullMethodName             = "/substrate.ateapi.v1.WorkerService/ReadNodeActors"
 )
 
 // WorkerServiceClient is the client API for WorkerService service.
@@ -2496,6 +2497,14 @@ type WorkerServiceClient interface {
 	// fails on its own if the sandbox is gone. Authorized like
 	// RequestActorSuspend.
 	ReportActorCrashed(ctx context.Context, in *ReportActorCrashedRequest, opts ...grpc.CallOption) (*ReportActorCrashedResponse, error)
+	// ReadNodeActors lists the UIDs of the Actors the control plane places on
+	// the caller's node, in any state: those with a node assignment or a Worker
+	// assignment on it. atelet reads it to find the actor directories on its
+	// node that no Actor owns.
+	//
+	// atelet calls this with its own client certificate. The node comes from
+	// the certificate, so a caller sees only its own node's Actors. Read-only.
+	ReadNodeActors(ctx context.Context, in *ReadNodeActorsRequest, opts ...grpc.CallOption) (*ReadNodeActorsResponse, error)
 }
 
 type workerServiceClient struct {
@@ -2590,6 +2599,16 @@ func (c *workerServiceClient) ReportActorCrashed(ctx context.Context, in *Report
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(ReportActorCrashedResponse)
 	err := c.cc.Invoke(ctx, WorkerService_ReportActorCrashed_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *workerServiceClient) ReadNodeActors(ctx context.Context, in *ReadNodeActorsRequest, opts ...grpc.CallOption) (*ReadNodeActorsResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ReadNodeActorsResponse)
+	err := c.cc.Invoke(ctx, WorkerService_ReadNodeActors_FullMethodName, in, out, cOpts...)
 	if err != nil {
 		return nil, err
 	}
@@ -2706,6 +2725,14 @@ type WorkerServiceServer interface {
 	// fails on its own if the sandbox is gone. Authorized like
 	// RequestActorSuspend.
 	ReportActorCrashed(context.Context, *ReportActorCrashedRequest) (*ReportActorCrashedResponse, error)
+	// ReadNodeActors lists the UIDs of the Actors the control plane places on
+	// the caller's node, in any state: those with a node assignment or a Worker
+	// assignment on it. atelet reads it to find the actor directories on its
+	// node that no Actor owns.
+	//
+	// atelet calls this with its own client certificate. The node comes from
+	// the certificate, so a caller sees only its own node's Actors. Read-only.
+	ReadNodeActors(context.Context, *ReadNodeActorsRequest) (*ReadNodeActorsResponse, error)
 	mustEmbedUnimplementedWorkerServiceServer()
 }
 
@@ -2742,6 +2769,9 @@ func (UnimplementedWorkerServiceServer) ReportActorSnapshotState(context.Context
 }
 func (UnimplementedWorkerServiceServer) ReportActorCrashed(context.Context, *ReportActorCrashedRequest) (*ReportActorCrashedResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method ReportActorCrashed not implemented")
+}
+func (UnimplementedWorkerServiceServer) ReadNodeActors(context.Context, *ReadNodeActorsRequest) (*ReadNodeActorsResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method ReadNodeActors not implemented")
 }
 func (UnimplementedWorkerServiceServer) mustEmbedUnimplementedWorkerServiceServer() {}
 func (UnimplementedWorkerServiceServer) testEmbeddedByValue()                       {}
@@ -2926,6 +2956,24 @@ func _WorkerService_ReportActorCrashed_Handler(srv interface{}, ctx context.Cont
 	return interceptor(ctx, in, info, handler)
 }
 
+func _WorkerService_ReadNodeActors_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ReadNodeActorsRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(WorkerServiceServer).ReadNodeActors(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: WorkerService_ReadNodeActors_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(WorkerServiceServer).ReadNodeActors(ctx, req.(*ReadNodeActorsRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 // WorkerService_ServiceDesc is the grpc.ServiceDesc for WorkerService service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -2968,6 +3016,10 @@ var WorkerService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "ReportActorCrashed",
 			Handler:    _WorkerService_ReportActorCrashed_Handler,
+		},
+		{
+			MethodName: "ReadNodeActors",
+			Handler:    _WorkerService_ReadNodeActors_Handler,
 		},
 	},
 	Streams:  []grpc.StreamDesc{},

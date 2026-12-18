@@ -397,4 +397,5 @@ var defaultRPCPermissions = map[string]rpcRule{
 	ateapi.WorkerService_MintWorkerActorJwt_FullMethodName:         inHandler("ateletauth: caller is atelet on the node hosting the Actor"),
 	ateapi.WorkerService_MintSupervisorBootstrap_FullMethodName:    inHandler("ateletauth: caller is atelet on the node of the Worker holding the Actor's current supervisor activation"),
 	ateapi.WorkerService_ReportActorSnapshotState_FullMethodName:   inHandler("ateletauth: caller is atelet on the node the Actor is placed on"),
+	ateapi.WorkerService_ReadNodeActors_FullMethodName:             inHandler("ateletauth: caller is atelet; lists only the actors on its own node"),
 }

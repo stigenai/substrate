@@ -158,7 +158,9 @@ func TestActorDirSweep(t *testing.T) {
 		workers *fakeNodeActors
 		dryRun  bool
 		// prepare, if set, runs before the pass.
-		prepare     func(s *Atelet, w *fakeNodeActors)
+		prepare func(s *Atelet, w *fakeNodeActors)
+		// step moves the clock forward before the pass.
+		step        time.Duration
 		wantRemoved bool
 		// extra, if set, checks the node after the pass.
 		extra func(t *testing.T)
@@ -240,7 +242,9 @@ func TestActorDirSweep(t *testing.T) {
 				linkActorDir(t, ateletpath.ActorPath(sweepUIDA))
 			},
 			workers: &fakeNodeActors{},
-			extra:   wantLinkTargetIntact,
+			// The link's own mtime is new: only the type check keeps it.
+			step:  48 * time.Hour,
+			extra: wantLinkTargetIntact,
 		},
 		{
 			name: "symlink in snapshots, directory in actors",
@@ -249,6 +253,7 @@ func TestActorDirSweep(t *testing.T) {
 				linkActorDir(t, ateletpath.ActorSnapshotPath(sweepUIDA))
 			},
 			workers: &fakeNodeActors{},
+			step:    48 * time.Hour,
 			extra:   wantLinkTargetIntact,
 		},
 		{
@@ -333,6 +338,7 @@ func TestActorDirSweep(t *testing.T) {
 			useTempNodeDirs(t)
 			tt.seed(t)
 			sw, s := newTestSweeper(t, tt.workers, tt.dryRun)
+			sw.clock.(*clocktesting.FakeClock).Step(tt.step)
 			if tt.prepare != nil {
 				tt.prepare(s, tt.workers)
 			}
@@ -435,8 +441,8 @@ func TestValidateActorDirSweepFlags(t *testing.T) {
 	}{
 		{"defaults", 10 * time.Minute, time.Hour, false},
 		{"period 0 disables", 0, time.Hour, false},
-		{"negative period", -time.Second, time.Hour, true},
-		{"negative min age", time.Minute, -time.Second, true},
+		{"negative period", -time.Nanosecond, time.Hour, true},
+		{"negative min age", time.Minute, -time.Nanosecond, true},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

@@ -47,11 +47,12 @@ const (
 // under /var/lib/ate. The metric callback only reads it.
 type diskUsage struct {
 	cacheSize func() (int64, error)
+	period    time.Duration
 	latest    atomic.Pointer[map[string]int64]
 }
 
 func newDiskUsage(meter metric.Meter, cacheSize func() (int64, error)) (*diskUsage, error) {
-	d := &diskUsage{cacheSize: cacheSize}
+	d := &diskUsage{cacheSize: cacheSize, period: diskUsagePeriod}
 	gauge, err := meter.Int64ObservableGauge(
 		diskUsageMetric,
 		metric.WithUnit("By"),
@@ -106,7 +107,7 @@ func (d *diskUsage) sample(ctx context.Context) {
 // run samples at start and then on every period until ctx ends.
 func (d *diskUsage) run(ctx context.Context) {
 	d.sample(ctx)
-	ticker := time.NewTicker(diskUsagePeriod)
+	ticker := time.NewTicker(d.period)
 	defer ticker.Stop()
 	for {
 		select {
@@ -135,7 +136,14 @@ func dirAllocatedBytes(root string, mounts map[string]bool) (int64, error) {
 		return 0, fmt.Errorf("%s is not a directory", root)
 	}
 	var total int64
-	err = filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
+	err = filepath.WalkDir(root, visitAllocated(mounts, &total))
+	return total, err
+}
+
+// visitAllocated returns the WalkDir callback that adds the allocated bytes of
+// each entry to total.
+func visitAllocated(mounts map[string]bool, total *int64) fs.WalkDirFunc {
+	return func(path string, d fs.DirEntry, err error) error {
 		if mounts[path] {
 			return fs.SkipDir
 		}
@@ -154,13 +162,18 @@ func dirAllocatedBytes(root string, mounts map[string]bool) (int64, error) {
 		if err != nil {
 			return err
 		}
-		if st, ok := info.Sys().(*syscall.Stat_t); ok && !d.IsDir() && st.Nlink > 1 {
-			return nil
-		}
-		total += sparsefile.AllocatedBytes(info)
+		*total += countedBytes(info)
 		return nil
-	})
-	return total, err
+	}
+}
+
+// countedBytes returns the allocated bytes of info, or 0 for a file with more
+// than one link.
+func countedBytes(info fs.FileInfo) int64 {
+	if st, ok := info.Sys().(*syscall.Stat_t); ok && !info.IsDir() && st.Nlink > 1 {
+		return 0
+	}
+	return sparsefile.AllocatedBytes(info)
 }
 
 // mountPoints returns the mount points under root that atelet sees in its own

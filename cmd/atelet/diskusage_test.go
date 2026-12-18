@@ -18,11 +18,13 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
 	"syscall"
 	"testing"
+	"testing/iotest"
 
 	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
 	"go.opentelemetry.io/otel/sdk/metric/metricdata"
@@ -156,18 +158,101 @@ func TestDirAllocatedBytes(t *testing.T) {
 	}
 }
 
+func TestDirAllocatedBytesLstatError(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "f")
+	writeData(t, file, 10)
+	if _, err := dirAllocatedBytes(filepath.Join(file, "sub"), nil); err == nil {
+		t.Fatal("want an error for a root below a regular file")
+	}
+}
+
+// fakeInfo is a FileInfo with a chosen Sys value.
+type fakeInfo struct {
+	fs.FileInfo
+	dir bool
+	st  *syscall.Stat_t
+}
+
+func (f fakeInfo) IsDir() bool { return f.dir }
+func (f fakeInfo) Sys() any    { return f.st }
+
+func TestCountedBytes(t *testing.T) {
+	tests := []struct {
+		name  string
+		dir   bool
+		nlink uint64
+		want  int64
+	}{
+		{"file with one link", false, 1, 4096},
+		{"file with two links", false, 2, 0},
+		{"directory with two links", true, 2, 4096},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			info := fakeInfo{dir: tc.dir, st: &syscall.Stat_t{Nlink: tc.nlink, Blocks: 8}}
+			if got := countedBytes(info); got != tc.want {
+				t.Fatalf("got %d, want %d", got, tc.want)
+			}
+		})
+	}
+}
+
+// errEntry is a DirEntry whose Info fails.
+type errEntry struct {
+	fs.DirEntry
+	err error
+}
+
+func (e errEntry) Info() (fs.FileInfo, error) { return nil, e.err }
+
+func TestVisitAllocated(t *testing.T) {
+	boom := errors.New("boom")
+	tests := []struct {
+		name   string
+		path   string
+		entry  fs.DirEntry
+		err    error
+		wantIs error
+	}{
+		{name: "mount point", path: "/m", entry: errEntry{err: boom}, wantIs: fs.SkipDir},
+		{name: "entry removed during the walk", path: "/a", err: fs.ErrNotExist},
+		{name: "walk error", path: "/a", err: boom, wantIs: boom},
+		{name: "info of a removed entry", path: "/a", entry: errEntry{err: fs.ErrNotExist}},
+		{name: "info error", path: "/a", entry: errEntry{err: boom}, wantIs: boom},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			var total int64
+			err := visitAllocated(map[string]bool{"/m": true}, &total)(tc.path, tc.entry, tc.err)
+			if !errors.Is(err, tc.wantIs) || (tc.wantIs == nil) != (err == nil) {
+				t.Fatalf("got %v, want %v", err, tc.wantIs)
+			}
+			if total != 0 {
+				t.Fatalf("total %d, want 0", total)
+			}
+		})
+	}
+}
+
+func TestParseMountPointsReadError(t *testing.T) {
+	boom := errors.New("boom")
+	if _, err := parseMountPoints(iotest.ErrReader(boom), "/r"); !errors.Is(err, boom) {
+		t.Fatalf("got %v, want %v", err, boom)
+	}
+}
+
 func TestParseMountPoints(t *testing.T) {
 	const root = "/var/lib/ate/actors"
 	line := func(mp string) string {
 		return "36 35 98:0 / " + mp + " rw,noatime - ext4 /dev/sda rw\n"
 	}
-	input := line(root) + line(root+"/u1/mnt") + line("/var/lib/ate/actorsx/y") +
-		line("/other") + line(root+"/u2/with\\040space")
+	input := "short line\n" + line(root) + line(root+"/u1/mnt") + line("/var/lib/ate/actorsx/y") +
+		line("/other") + line(root+"/u2/with\\040space") + line(root+"/u3/end\\12")
 	got, err := parseMountPoints(strings.NewReader(input), root)
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := map[string]bool{root + "/u1/mnt": true, root + "/u2/with space": true}
+	want := map[string]bool{root + "/u1/mnt": true, root + "/u2/with space": true, root + "/u3/end\\12": true}
 	if len(got) != len(want) {
 		t.Fatalf("got %v, want %v", got, want)
 	}

@@ -37,12 +37,15 @@ type pagedActors struct {
 	store.Interface
 	actors    []*ateapi.Actor
 	listCalls int
+	// atespaces holds the atespace argument of each call.
+	atespaces []string
 	// failFrom, if set, makes the call with this number and later ones fail.
 	failFrom int
 }
 
-func (s *pagedActors) ListActors(_ context.Context, _ string, opts store.ListOptions) (store.ListResponse[*ateapi.Actor], error) {
+func (s *pagedActors) ListActors(_ context.Context, atespace string, opts store.ListOptions) (store.ListResponse[*ateapi.Actor], error) {
 	s.listCalls++
+	s.atespaces = append(s.atespaces, atespace)
 	if s.failFrom > 0 && s.listCalls >= s.failFrom {
 		return store.ListResponse[*ateapi.Actor]{}, errors.New("store down")
 	}
@@ -109,6 +112,11 @@ func TestReadNodeActors(t *testing.T) {
 	got := slices.Sorted(slices.Values(resp.GetActorUids()))
 	if !slices.Equal(got, slices.Sorted(slices.Values(want))) {
 		t.Errorf("ReadNodeActors() = %v, want %v", got, want)
+	}
+	for _, a := range st.atespaces {
+		if a != "" {
+			t.Errorf("ListActors called with atespace %q, want all atespaces", a)
+		}
 	}
 	if wantCalls := (len(rows) + 1) / 2; st.listCalls != wantCalls {
 		t.Errorf("ListActors called %d times, want %d", st.listCalls, wantCalls)

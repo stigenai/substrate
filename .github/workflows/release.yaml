@@ -54,16 +54,16 @@ concurrency:
 jobs:
   # The only job that writes to a registry.
   images:
-    if: github.repository == 'agent-substrate/substrate' && !inputs.dry_run_images
+    if: github.repository == 'stigenai/substrate' && !inputs.dry_run_images
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
       contents: read
-      packages: write
+      id-token: write
     # Read by ate-setup publish release-images.
     env:
       VERSION: ${{ inputs.tag || github.ref_name }}
-      KO_DOCKER_REPO: ghcr.io/agent-substrate/substrate
+      KO_DOCKER_REPO: 469778645875.dkr.ecr.us-east-2.amazonaws.com/stigenai/substrate
       KO_DEFAULTPLATFORMS: linux/amd64,linux/arm64
       # inputs.overwrite is empty on a tag push; this makes the value explicit.
       ATE_PUBLISH_OVERWRITE: ${{ inputs.overwrite == true }}
@@ -89,10 +89,15 @@ jobs:
       uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
       with:
         driver-opts: image=moby/buildkit:v0.33.1@sha256:cec9f139f45e93c5c69c60f8b07cfad9f43f4ef6b6a6cd917527fea5ff2e3dea
-    - name: Log in to ghcr.io
-      env:
-        TOKEN: ${{ github.token }}
-      run: .github/scripts/release/ghcr-login.sh
+    - name: Configure AWS credentials (OIDC for ECR)
+      uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6
+      with:
+        role-to-assume: arn:aws:iam::469778645875:role/gha-images-ecr
+        aws-region: us-east-2
+    - name: Log in to Amazon ECR
+      run: |
+        aws ecr get-login-password --region us-east-2 \
+          | docker login --username AWS --password-stdin 469778645875.dkr.ecr.us-east-2.amazonaws.com
     # Publishing replaces the digests that operators of a published release
     # install by tag, so nothing is published once the release is. This runs
     # whether or not overwrite is set: without it, an incomplete set (an image

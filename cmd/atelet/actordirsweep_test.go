@@ -497,6 +497,33 @@ func TestActorDirSweep_UnreadableDirectory(t *testing.T) {
 	}
 }
 
+// A missing root is normal and logs nothing. A root that atelet cannot list
+// logs one warning.
+func TestActorDirSweep_RootListing(t *testing.T) {
+	useTempNodeDirs(t)
+	sw, s := newTestSweeper(t, &fakeNodeActors{}, false)
+	l := captureSweepLog(t, s)
+	sw.pass(t.Context())
+	if len(l.msgs) != 0 {
+		t.Errorf("missing roots: log = %q, want none", l.msgs)
+	}
+	if os.Getuid() == 0 {
+		t.Skip("root reads any directory")
+	}
+	root := filepath.Dir(ateletpath.ActorPath(sweepUIDA))
+	if err := os.MkdirAll(root, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(root, 0); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(root, 0o755) })
+	sw.pass(t.Context())
+	if len(l.msgs) != 1 || !strings.Contains(l.msgs[0], "could not list a directory") {
+		t.Errorf("unreadable root: log = %q, want one list warning", l.msgs)
+	}
+}
+
 func TestValidateActorDirSweepFlags(t *testing.T) {
 	tests := []struct {
 		name           string
@@ -507,6 +534,7 @@ func TestValidateActorDirSweepFlags(t *testing.T) {
 		{"period 0 disables", 0, time.Hour, false},
 		{"negative period", -time.Nanosecond, time.Hour, true},
 		{"negative min age", time.Minute, -time.Nanosecond, true},
+		{"min age 0 is valid", time.Minute, 0, false},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

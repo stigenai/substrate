@@ -18,6 +18,7 @@ import (
 	"context"
 	"fmt"
 	"slices"
+	"strconv"
 	"testing"
 
 	"google.golang.org/grpc/codes"
@@ -25,74 +26,74 @@ import (
 	"go.ate.dev/substrate/api/ateapi/v1"
 	"go.ate.dev/substrate/cmd/ateapi/internal/ateletauth/ateletauthtest"
 	"go.ate.dev/substrate/cmd/ateapi/internal/store"
-	"go.ate.dev/substrate/cmd/ateapi/internal/store/storetest"
 	"go.ate.dev/substrate/internal/apierror"
 	"go.ate.dev/substrate/internal/preview"
 )
 
-// smallPageStore returns at most two actors per ListActors call.
-type smallPageStore struct {
+// pagedActors serves its actors two to a page. The page token is the index of
+// the next actor.
+type pagedActors struct {
 	store.Interface
+	actors    []*ateapi.Actor
 	listCalls int
 }
 
-func (s *smallPageStore) ListActors(ctx context.Context, atespace string, opts store.ListOptions) (store.ListResponse[*ateapi.Actor], error) {
+func (s *pagedActors) ListActors(_ context.Context, _ string, opts store.ListOptions) (store.ListResponse[*ateapi.Actor], error) {
 	s.listCalls++
-	opts.PageSize = 2
-	return s.Interface.ListActors(ctx, atespace, opts)
+	const pageSize = 2
+	start := 0
+	if opts.PageToken != "" {
+		start, _ = strconv.Atoi(opts.PageToken)
+	}
+	end := min(start+pageSize, len(s.actors))
+	resp := store.ListResponse[*ateapi.Actor]{Items: s.actors[start:end]}
+	if end < len(s.actors) {
+		resp.NextPageToken = strconv.Itoa(end)
+	}
+	return resp, nil
 }
 
 func TestReadNodeActors(t *testing.T) {
 	const nodeA, nodeB = testNode, "node-2"
-	assigned := func(state ateapi.ActorState, assignedNode, workerNode string) *ateapi.ActorStatus {
+	status := func(state ateapi.ActorState, assignedNode, workerNode string) *ateapi.ActorStatus {
 		st := &ateapi.ActorStatus{State: state, AssignedNode: assignedNode}
 		if workerNode != "" {
-			st.WorkerAssignment = &ateapi.WorkerAssignment{
-				Worker:          &ateapi.ObjectRef{Name: testWorkerName},
-				WorkerNamespace: "ate-system",
-				WorkerPool:      "pool-1",
-				WorkerPod:       "worker-pod-1",
-				WorkerPodUid:    testWorkerName,
-				NodeName:        workerNode,
-			}
+			st.WorkerAssignment = &ateapi.WorkerAssignment{NodeName: workerNode}
 		}
 		return st
 	}
 	rows := []struct {
-		name      string
-		atespace  string
-		status    *ateapi.ActorStatus
-		wantOnNdA bool
+		name     string
+		atespace string
+		status   *ateapi.ActorStatus
+		onNodeA  bool
 	}{
-		{"suspended assigned A", "team-a", assigned(ateapi.ActorState_ACTOR_STATE_SUSPENDED, nodeA, ""), true},
-		{"crashed assigned A", "team-a", assigned(ateapi.ActorState_ACTOR_STATE_CRASHED, nodeA, ""), true},
-		{"running worker A", "team-a", assigned(ateapi.ActorState_ACTOR_STATE_RUNNING, "", nodeA), true},
-		{"resuming worker A", "team-a", assigned(ateapi.ActorState_ACTOR_STATE_RESUMING, "", nodeA), true},
-		{"suspending worker A", "team-a", assigned(ateapi.ActorState_ACTOR_STATE_SUSPENDING, "", nodeA), true},
-		{"deleting assigned A", "team-a", assigned(ateapi.ActorState_ACTOR_STATE_DELETING, nodeA, ""), true},
-		{"reverting assigned A", "team-a", assigned(ateapi.ActorState_ACTOR_STATE_REVERTING, nodeA, ""), true},
-		{"assigned in other atespace A", "team-b", assigned(ateapi.ActorState_ACTOR_STATE_SUSPENDED, nodeA, ""), true},
-		{"suspended assigned B", "team-a", assigned(ateapi.ActorState_ACTOR_STATE_SUSPENDED, nodeB, ""), false},
-		{"running worker B", "team-a", assigned(ateapi.ActorState_ACTOR_STATE_RUNNING, "", nodeB), false},
-		{"unplaced", "team-a", assigned(ateapi.ActorState_ACTOR_STATE_SUSPENDED, "", ""), false},
-		{"other atespace B", "team-b", assigned(ateapi.ActorState_ACTOR_STATE_SUSPENDED, nodeB, ""), false},
+		{"suspended assigned A", "team-a", status(ateapi.ActorState_ACTOR_STATE_SUSPENDED, nodeA, ""), true},
+		{"crashed assigned A", "team-a", status(ateapi.ActorState_ACTOR_STATE_CRASHED, nodeA, ""), true},
+		{"running worker A", "team-a", status(ateapi.ActorState_ACTOR_STATE_RUNNING, "", nodeA), true},
+		{"resuming worker A", "team-a", status(ateapi.ActorState_ACTOR_STATE_RESUMING, "", nodeA), true},
+		{"suspending worker A", "team-a", status(ateapi.ActorState_ACTOR_STATE_SUSPENDING, "", nodeA), true},
+		{"deleting assigned A", "team-a", status(ateapi.ActorState_ACTOR_STATE_DELETING, nodeA, ""), true},
+		{"reverting assigned A", "team-a", status(ateapi.ActorState_ACTOR_STATE_REVERTING, nodeA, ""), true},
+		{"other atespace assigned A", "team-b", status(ateapi.ActorState_ACTOR_STATE_SUSPENDED, nodeA, ""), true},
+		{"suspended assigned B", "team-a", status(ateapi.ActorState_ACTOR_STATE_SUSPENDED, nodeB, ""), false},
+		{"running worker B", "team-a", status(ateapi.ActorState_ACTOR_STATE_RUNNING, "", nodeB), false},
+		{"unplaced", "team-a", status(ateapi.ActorState_ACTOR_STATE_SUSPENDED, "", ""), false},
+		{"other atespace assigned B", "team-b", status(ateapi.ActorState_ACTOR_STATE_SUSPENDED, nodeB, ""), false},
 	}
 
-	ctx := context.Background()
-	mem, cleanup := storetest.SetupTestStore(t)
-	defer cleanup()
-	st := &smallPageStore{Interface: mem}
+	st := &pagedActors{}
 	var want []string
 	for i, r := range rows {
-		a := storetest.MustCreateActor(t, ctx, st, &ateapi.Actor{
-			Metadata: &ateapi.ResourceMetadata{Atespace: r.atespace, Name: fmt.Sprintf("actor-%d", i)},
+		uid := fmt.Sprintf("uid-%d", i)
+		st.actors = append(st.actors, &ateapi.Actor{
+			Metadata: &ateapi.ResourceMetadata{Atespace: r.atespace, Name: fmt.Sprintf("actor-%d", i), Uid: uid},
 			Status:   r.status,
 		})
-		if r.wantOnNdA {
-			want = append(want, a.GetMetadata().GetUid())
+		if r.onNodeA {
+			want = append(want, uid)
 		}
 	}
-	slices.Sort(want)
 
 	s := New(st, &fakeControl{}, testAteletSPIFFEID, nil, "", nil, preview.NewForTest(t))
 	resp, err := s.ReadNodeActors(ateletauthtest.ContextWith(ateletauthtest.CertOn(t, nodeA)), &ateapi.ReadNodeActorsRequest{})
@@ -100,15 +101,15 @@ func TestReadNodeActors(t *testing.T) {
 		t.Fatalf("ReadNodeActors() failed: %v", err)
 	}
 	got := slices.Sorted(slices.Values(resp.GetActorUids()))
-	if !slices.Equal(got, want) {
+	if !slices.Equal(got, slices.Sorted(slices.Values(want))) {
 		t.Errorf("ReadNodeActors() = %v, want %v", got, want)
 	}
-	if st.listCalls < 2 {
-		t.Errorf("ListActors called %d times, want the result to span pages", st.listCalls)
+	if wantCalls := (len(rows) + 1) / 2; st.listCalls != wantCalls {
+		t.Errorf("ListActors called %d times, want %d", st.listCalls, wantCalls)
 	}
 }
 
-// A caller that is not atelet gets nothing and the store is not read.
+// A caller that is not atelet gets nothing, and the store is not read.
 func TestReadNodeActors_Refused(t *testing.T) {
 	tests := []struct {
 		name string
@@ -120,9 +121,7 @@ func TestReadNodeActors_Refused(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			mem, cleanup := storetest.SetupTestStore(t)
-			defer cleanup()
-			st := &smallPageStore{Interface: mem}
+			st := &pagedActors{}
 			s := New(st, &fakeControl{}, testAteletSPIFFEID, nil, "", nil, preview.NewForTest(t))
 			_, err := s.ReadNodeActors(tt.ctx, &ateapi.ReadNodeActorsRequest{})
 			if got := apierror.Code(err); got != tt.want {

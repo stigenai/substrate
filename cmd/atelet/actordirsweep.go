@@ -136,15 +136,12 @@ func (w *actorDirSweeper) pass(ctx context.Context) {
 			continue
 		}
 		for _, e := range entries {
-			if isActorUID(e.Name()) && e.IsDir() && !placed[e.Name()] {
+			if isActorUID(e.Name()) && !placed[e.Name()] {
 				candidates[e.Name()] = true
 			}
 		}
 	}
 	for uid := range candidates {
-		if ctx.Err() != nil {
-			return
-		}
 		w.sweepActor(ctx, uid, sentAt)
 	}
 }

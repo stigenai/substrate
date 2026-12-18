@@ -66,9 +66,10 @@ func resumeBackoff(interval time.Duration, factor, jitter float64) wait.Backoff 
 
 // budgetExhaustedError marks a resume that was still blocked on a retryable
 // condition (e.g. no worker has room) when the parking budget elapsed.
-// It wraps the last retryable error, so the HTTP boundary still maps the
-// underlying gRPC status faithfully (503 with the capacity message), while the
-// parking metrics can report budget exhaustion as its own outcome.
+// It wraps the last retryable error that is not Aborted (Aborted only when no
+// other code came), so the HTTP boundary still maps the underlying gRPC status
+// faithfully (503 with the capacity message), while the parking metrics can
+// report budget exhaustion as its own outcome.
 type budgetExhaustedError struct{ lastErr error }
 
 func (e *budgetExhaustedError) Error() string { return e.lastErr.Error() }
@@ -244,8 +245,12 @@ func (r *ActorResumer) runFlight(f *resumeActorFlight, key string, actorRef reso
 		if r.retryable(err) {
 			// A caller that is shed reads err to pick its outcome.
 			f.signalRetrying(err)
-			lastRetryErr = err // remember it in case the budget elapses
-			return false, nil  // park: retry until the budget elapses
+			// Remember it in case the budget elapses. A lease conflict does not
+			// hide the condition that kept the actor parked.
+			if status.Code(err) != codes.Aborted || lastRetryErr == nil {
+				lastRetryErr = err
+			}
+			return false, nil // park: retry until the budget elapses
 		}
 		// Keep the final error even if the retry budget has expired.
 		lastRetryErr = nil

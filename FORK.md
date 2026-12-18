@@ -305,6 +305,16 @@ new files have no entry: `aws`, `static-worker` and `layerfs-e2e`.
   `atelet.disk.usage` for the image cache, the actor dirs and the snapshot dirs.
 - **Remove when:** upstream merges it.
 
+### router-keep-capacity-error
+
+- **Status:** `candidate`
+- **Upstream files:** `cmd/atenet/internal/router/ingress/resumer.go` and
+  `cmd/atenet/internal/router/ingress/resumer_test.go`.
+- **Reason:** a parked request keeps only the last retryable error. A late
+  lease conflict (Aborted) hid the capacity verdict, so the 503 body was wrong.
+  An Aborted error no longer replaces a stored error of another code.
+- **Remove when:** upstream merges it.
+
 ## Proto fields and migrations
 
 Upstream v1.1.0 took numbers that the fork used on v1.0.1. The fork now uses:

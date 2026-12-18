@@ -308,6 +308,11 @@ func main() {
 	if *imageCacheGCPeriod > 0 {
 		go newImageCacheGC(imageCache, *imageCacheDir).Run(ctx)
 	}
+	diskUsageSampler, err := newDiskUsage(otel.Meter("atelet"), imageCache.CacheSize)
+	if err != nil {
+		serverboot.Fatal(ctx, "Failed to create disk usage metric", err)
+	}
+	go diskUsageSampler.run(ctx)
 
 	sandboxAssetCache, err := openSandboxAssetCache(ctx, *sandboxAssetCacheDir, *sandboxAssetCacheMinAge, *sandboxAssetFetchTimeout, nodepath.ActorsDir, nodepath.WorkersDir())
 	if err != nil {

@@ -146,7 +146,11 @@ func dirAllocatedBytes(root string, mounts map[string]bool) (int64, error) {
 func visitAllocated(mounts map[string]bool, total *int64) fs.WalkDirFunc {
 	return func(path string, d fs.DirEntry, err error) error {
 		if mounts[path] {
-			return fs.SkipDir
+			// A file mount skips only itself: SkipDir on a file skips its siblings.
+			if d != nil && d.IsDir() {
+				return fs.SkipDir
+			}
+			return nil
 		}
 		if errors.Is(err, fs.ErrNotExist) {
 			return nil

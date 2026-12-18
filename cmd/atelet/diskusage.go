@@ -48,11 +48,12 @@ const (
 type diskUsage struct {
 	cacheSize func() (int64, error)
 	period    time.Duration
+	mountinfo string
 	latest    atomic.Pointer[map[string]int64]
 }
 
 func newDiskUsage(meter metric.Meter, cacheSize func() (int64, error)) (*diskUsage, error) {
-	d := &diskUsage{cacheSize: cacheSize, period: diskUsagePeriod}
+	d := &diskUsage{cacheSize: cacheSize, period: diskUsagePeriod, mountinfo: "/proc/self/mountinfo"}
 	gauge, err := meter.Int64ObservableGauge(
 		diskUsageMetric,
 		metric.WithUnit("By"),
@@ -91,7 +92,7 @@ func (d *diskUsage) sample(ctx context.Context) {
 	}
 	walk := func(root string) func() (int64, error) {
 		return func() (int64, error) {
-			mounts, err := mountPoints(root)
+			mounts, err := mountPoints(d.mountinfo, root)
 			if err != nil {
 				return 0, err
 			}
@@ -176,10 +177,10 @@ func countedBytes(info fs.FileInfo) int64 {
 	return sparsefile.AllocatedBytes(info)
 }
 
-// mountPoints returns the mount points under root that atelet sees in its own
-// mount namespace.
-func mountPoints(root string) (map[string]bool, error) {
-	f, err := os.Open("/proc/self/mountinfo")
+// mountPoints reads the mountinfo file and returns the mount points under root
+// that atelet sees in its own mount namespace.
+func mountPoints(mountinfo, root string) (map[string]bool, error) {
+	f, err := os.Open(mountinfo)
 	if err != nil {
 		return nil, err
 	}

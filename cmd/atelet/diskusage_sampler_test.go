@@ -17,6 +17,7 @@ package main
 import (
 	"context"
 	"errors"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -41,17 +42,41 @@ func runSampler(d *diskUsage) (stop func()) {
 	}
 }
 
+// waitCall waits for a sample, and fails the test if none comes.
+func waitCall(t *testing.T, calls <-chan struct{}) {
+	t.Helper()
+	select {
+	case <-calls:
+	case <-time.After(30 * time.Second):
+		t.Fatal("no sample")
+	}
+}
+
+func TestDiskUsageSkipsWalkClassesWithoutMountinfo(t *testing.T) {
+	useTempNodeDirs(t)
+	d, reader := newTestDiskUsage(t, func() (int64, error) { return 7, nil })
+	d.mountinfo = filepath.Join(t.TempDir(), "missing")
+	d.sample(context.Background())
+	got := diskPoints(t, reader)
+	if len(got) != 1 || got[ateattr.DiskClassImageCache] != 7 {
+		t.Fatalf("got %v, want only image_cache", got)
+	}
+}
+
 func TestDiskUsageRunSamplesEveryPeriod(t *testing.T) {
 	useTempNodeDirs(t)
 	calls := make(chan struct{}, 64)
 	d, reader := newTestDiskUsage(t, func() (int64, error) {
-		calls <- struct{}{}
+		select {
+		case calls <- struct{}{}:
+		default:
+		}
 		return 7, nil
 	})
 	d.period = time.Millisecond
 	stop := runSampler(d)
 	for range 3 {
-		<-calls
+		waitCall(t, calls)
 	}
 	stop()
 	if got := diskPoints(t, reader)[ateattr.DiskClassImageCache]; got != 7 {
@@ -68,7 +93,7 @@ func TestDiskUsageRunSamplesAtStart(t *testing.T) {
 	})
 	d.period = time.Hour
 	stop := runSampler(d)
-	<-calls
+	waitCall(t, calls)
 	stop()
 	if len(calls) != 0 {
 		t.Fatalf("%d extra samples before the first tick", len(calls))

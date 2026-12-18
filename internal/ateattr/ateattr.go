@@ -155,6 +155,7 @@ func ActorStateValue(state ateapi.ActorState) string {
 // ImageCacheOutcomeKey is rooted at the subsystem, not under actor: the layer
 // pool is node state every actor shares. For the same reason it is the only
 // ate.* label on its counter.
+// DiskClassKey is rooted at disk: it names a class of node state, not an actor.
 const (
 	ActorOperationNameKey  = attribute.Key("ate.actor.operation.name")
 	WorkerPoolNamespaceKey = attribute.Key("ate.workerpool.namespace")
@@ -172,6 +173,7 @@ const (
 	RouterOutcomeKey       = attribute.Key("ate.router.outcome")
 	StatsSourceKey         = attribute.Key("ate.stats.source")
 	DNSDecisionKey         = attribute.Key("ate.dns.decision")
+	DiskClassKey           = attribute.Key("ate.disk.class")
 )
 
 // Worker identity, on the ate.worker.* resource instruments only. It breaks the
@@ -294,6 +296,13 @@ const (
 	// FileCacheSnapshot is the snapshot cache: the files of shared snapshots,
 	// the ones many actors restore from.
 	FileCacheSnapshot = "snapshot"
+)
+
+// Values for DiskClassKey.
+const (
+	DiskClassImageCache = "image_cache"
+	DiskClassActors     = "actors"
+	DiskClassSnapshots  = "snapshots"
 )
 
 // Values for FileCacheGCOutcomeKey. A pass is quiet when the cache is within

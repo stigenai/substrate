@@ -294,6 +294,17 @@ new files have no entry: `aws`, `static-worker` and `layerfs-e2e`.
   items.
 - **Remove when:** upstream merges it.
 
+### atelet-disk-usage
+
+- **Status:** `candidate`
+- **Upstream files:** `cmd/atelet/main.go`, `internal/ateattr/ateattr.go`,
+  `docs/metrics/registry/metrics.yaml`, `docs/metrics/substrate.yaml` and
+  `docs/guides/observability.md`.
+- **Reason:** kubelet evicted pods for ephemeral-storage, and no metric showed
+  which class of state filled `/var/lib/ate`. atelet exports
+  `atelet.disk.usage` for the image cache, the actor dirs and the snapshot dirs.
+- **Remove when:** upstream merges it.
+
 ## Proto fields and migrations
 
 Upstream v1.1.0 took numbers that the fork used on v1.0.1. The fork now uses:

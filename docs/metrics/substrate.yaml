@@ -231,8 +231,9 @@ blind_spots:
     code: internal/imagecache
     brief: >
       The hit and miss counter exists. But the garbage collector (the 85% and
-      80% limits) and the time to prepare an image send nothing. Thus you cannot
-      see the disk pressure from the layer pool.
+      80% limits) and the time to prepare an image send nothing.
+      atelet.disk.usage with ate.disk.class image_cache shows the bytes of the
+      layer pool, but not the GC passes.
   - area: podcertcontroller
     code: cmd/podcertcontroller
     brief: This component has no metrics.

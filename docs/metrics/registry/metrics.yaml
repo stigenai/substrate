@@ -676,6 +676,31 @@ groups:
               value: skipped
               brief: The pass could not size the cache and removed nothing. It retries on the next tick.
 
+  - id: registry.ate.disk
+    type: attribute_group
+    brief: >
+      The labels of the node disk usage that atelet measures under
+      /var/lib/ate. The key starts with disk and not with actor: each class
+      holds the state of many actors.
+    attributes:
+      - id: ate.disk.class
+        stability: development
+        brief: Which class of atelet state under /var/lib/ate the measurement is of.
+        type:
+          members:
+            - id: image_cache
+              stability: development
+              value: image_cache
+              brief: The OCI image layer pool, as the image cache records its layer sizes.
+            - id: actors
+              stability: development
+              value: actors
+              brief: The per-actor directories under /var/lib/ate/actors.
+            - id: snapshots
+              stability: development
+              value: snapshots
+              brief: The per-actor local snapshots under /var/lib/ate/snapshots.
+
   - id: registry.ate.dns
     type: attribute_group
     brief: >
@@ -1597,6 +1622,35 @@ groups:
         code_anchor: cmd/atelet/internal/snapshottracker/metrics.go
         cuj: Do background uploads keep up on a node, or would a loss of the node lose old actor state?
     attributes: []
+
+  - id: metric.atelet.disk.usage
+    type: metric
+    metric_name: atelet.disk.usage
+    instrument: gauge
+    unit: By
+    stability: development
+    brief: The bytes of disk that atelet state under /var/lib/ate occupies, by class.
+    note: >
+      atelet measures the classes every 5 minutes and at start. The callback
+      reads the last sample. The value is allocated blocks (st_blocks * 512).
+      The image_cache class is the sum of the recorded layer sizes. It reads
+      low when a layer fails to size, and atelet then logs "Failed to size
+      layer". The actors and snapshots classes walk their directory. The walk
+      does not count a file with more than one link: those are links from the
+      sandbox asset and snapshot caches, which ate.filecache.size counts. The
+      walk does not enter a mount point that atelet sees in its mountinfo,
+      such as a CSI volume or a bind mount. A class that atelet cannot
+      measure has no value until the next good sample, and atelet logs
+      "Failed to measure disk usage".
+    annotations:
+      substrate:
+        emitted_by: [atelet]
+        golden_signals: [saturation]
+        code_anchor: cmd/atelet/diskusage.go
+        cuj: The disk of a worker node fills. Which class of atelet state holds the bytes?
+    attributes:
+      - ref: ate.disk.class
+        requirement_level: required
 
   - id: metric.ate.actor.stats.cpu.time
     type: metric

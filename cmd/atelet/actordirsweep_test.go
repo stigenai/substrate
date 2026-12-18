@@ -17,6 +17,7 @@ package main
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -27,6 +28,7 @@ import (
 	"go.ate.dev/substrate/api/ateapi/v1"
 	"go.ate.dev/substrate/cmd/atelet/internal/ateletpath"
 	"go.ate.dev/substrate/cmd/atelet/internal/snapshottracker"
+	"go.ate.dev/substrate/internal/actorlock"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
@@ -430,6 +432,68 @@ func TestActorDirSweep_Canceled(t *testing.T) {
 	sw.pass(ctx)
 	if !pathExists(t, ateletpath.ActorPath(sweepUIDA)) {
 		t.Error("directories removed after cancel")
+	}
+}
+
+// sweepLog records each log message and whether the actor lock was held when
+// the sweep wrote it.
+type sweepLog struct {
+	slog.Handler
+	locks *actorlock.Locks
+	msgs  []string
+	busy  []bool
+}
+
+func (l *sweepLog) Enabled(context.Context, slog.Level) bool { return true }
+
+func (l *sweepLog) Handle(_ context.Context, r slog.Record) error {
+	l.msgs = append(l.msgs, r.Message)
+	l.busy = append(l.busy, l.locks.Busy(sweepUIDA))
+	return nil
+}
+
+func captureSweepLog(t *testing.T, s *Atelet) *sweepLog {
+	t.Helper()
+	l := &sweepLog{locks: &s.actorLocks}
+	old := slog.Default()
+	slog.SetDefault(slog.New(l))
+	t.Cleanup(func() { slog.SetDefault(old) })
+	return l
+}
+
+// The sweep holds the actor lock until the removal ends.
+func TestActorDirSweep_HoldsLockWhileRemoving(t *testing.T) {
+	useTempNodeDirs(t)
+	seedActorDirs(t, sweepUIDA, 2*time.Hour, "actors", "snapshots")
+	sw, s := newTestSweeper(t, &fakeNodeActors{}, false)
+	l := captureSweepLog(t, s)
+	sw.pass(t.Context())
+	if len(l.msgs) != 1 || !strings.HasPrefix(l.msgs[0], "Removed") {
+		t.Fatalf("log = %q, want one removal", l.msgs)
+	}
+	if !l.busy[0] {
+		t.Error("actor lock was free when the removal ended")
+	}
+}
+
+// A directory that atelet cannot list stays, and the sweep stops at the age
+// check.
+func TestActorDirSweep_UnreadableDirectory(t *testing.T) {
+	if os.Getuid() == 0 {
+		t.Skip("root reads any directory")
+	}
+	useTempNodeDirs(t)
+	seedActorDirs(t, sweepUIDA, 2*time.Hour, "actors", "snapshots")
+	dir := ateletpath.ActorPath(sweepUIDA)
+	if err := os.Chmod(dir, 0); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(dir, 0o755) })
+	sw, s := newTestSweeper(t, &fakeNodeActors{}, false)
+	l := captureSweepLog(t, s)
+	sw.pass(t.Context())
+	if len(l.msgs) != 1 || !strings.Contains(l.msgs[0], "could not list an actor directory") {
+		t.Errorf("log = %q, want one list warning", l.msgs)
 	}
 }
 

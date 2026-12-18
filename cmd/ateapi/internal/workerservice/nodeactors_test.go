@@ -16,6 +16,7 @@ package workerservice
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"strconv"
@@ -36,10 +37,15 @@ type pagedActors struct {
 	store.Interface
 	actors    []*ateapi.Actor
 	listCalls int
+	// failFrom, if set, makes the call with this number and later ones fail.
+	failFrom int
 }
 
 func (s *pagedActors) ListActors(_ context.Context, _ string, opts store.ListOptions) (store.ListResponse[*ateapi.Actor], error) {
 	s.listCalls++
+	if s.failFrom > 0 && s.listCalls >= s.failFrom {
+		return store.ListResponse[*ateapi.Actor]{}, errors.New("store down")
+	}
 	const pageSize = 2
 	start := 0
 	if opts.PageToken != "" {
@@ -131,5 +137,22 @@ func TestReadNodeActors_Refused(t *testing.T) {
 				t.Errorf("store read %d times, want 0", st.listCalls)
 			}
 		})
+	}
+}
+
+// An error on a later page fails the call: a partial answer would make atelet
+// remove the directories of actors on the missing pages.
+func TestReadNodeActors_StoreError(t *testing.T) {
+	st := &pagedActors{failFrom: 2}
+	for i := range 4 {
+		st.actors = append(st.actors, &ateapi.Actor{
+			Metadata: &ateapi.ResourceMetadata{Name: fmt.Sprint(i), Uid: fmt.Sprint(i)},
+			Status:   &ateapi.ActorStatus{AssignedNode: testNode},
+		})
+	}
+	s := New(st, &fakeControl{}, testAteletSPIFFEID, nil, "", nil, preview.NewForTest(t))
+	resp, err := s.ReadNodeActors(ateletauthtest.ContextWith(ateletauthtest.CertOn(t, testNode)), &ateapi.ReadNodeActorsRequest{})
+	if err == nil {
+		t.Fatalf("ReadNodeActors() = %v, want an error", resp)
 	}
 }

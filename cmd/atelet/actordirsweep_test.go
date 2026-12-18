@@ -19,6 +19,8 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
+	"strings"
 	"testing"
 	"time"
 
@@ -95,6 +97,41 @@ func pathExists(t *testing.T, path string) bool {
 		t.Fatal(err)
 	}
 	return err == nil
+}
+
+const linkSentinel = "sentinel"
+
+// linkTarget is the directory that the last linkActorDir call linked to.
+var linkTarget string
+
+// linkActorDir makes path a symlink to a directory that holds a sentinel file
+// last changed long ago.
+func linkActorDir(t *testing.T, path string) {
+	t.Helper()
+	linkTarget = t.TempDir()
+	f := filepath.Join(linkTarget, linkSentinel)
+	if err := os.WriteFile(f, []byte("keep"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	when := sweepStart.Add(-2 * time.Hour)
+	for _, p := range []string{f, linkTarget} {
+		if err := os.Chtimes(p, when, when); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(linkTarget, path); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func wantLinkTargetIntact(t *testing.T) {
+	t.Helper()
+	if b, err := os.ReadFile(filepath.Join(linkTarget, linkSentinel)); err != nil || string(b) != "keep" {
+		t.Errorf("symlink target content = %q, %v; want it intact", b, err)
+	}
 }
 
 func newTestSweeper(t *testing.T, workers *fakeNodeActors, dryRun bool) (*actorDirSweeper, *Atelet) {
@@ -179,6 +216,60 @@ func TestActorDirSweep(t *testing.T) {
 			workers: &fakeNodeActors{},
 		},
 		{
+			name:    "noncanonical UUID",
+			seed:    func(t *testing.T) { seedActorDirs(t, strings.ToUpper(sweepUIDA), old, both...) },
+			workers: &fakeNodeActors{},
+		},
+		{
+			name: "file named as a UID",
+			seed: func(t *testing.T) {
+				seedActorDirs(t, sweepUIDA, old, "snapshots")
+				if err := os.MkdirAll(filepath.Dir(ateletpath.ActorPath(sweepUIDA)), 0o755); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(ateletpath.ActorPath(sweepUIDA), nil, 0o644); err != nil {
+					t.Fatal(err)
+				}
+			},
+			workers: &fakeNodeActors{},
+		},
+		{
+			name: "symlink in actors, directory in snapshots",
+			seed: func(t *testing.T) {
+				seedActorDirs(t, sweepUIDA, old, "snapshots")
+				linkActorDir(t, ateletpath.ActorPath(sweepUIDA))
+			},
+			workers: &fakeNodeActors{},
+			extra:   wantLinkTargetIntact,
+		},
+		{
+			name: "symlink in snapshots, directory in actors",
+			seed: func(t *testing.T) {
+				seedActorDirs(t, sweepUIDA, old, "actors")
+				linkActorDir(t, ateletpath.ActorSnapshotPath(sweepUIDA))
+			},
+			workers: &fakeNodeActors{},
+			extra:   wantLinkTargetIntact,
+		},
+		{
+			name:    "age is exactly the minimum",
+			seed:    func(t *testing.T) { seedActorDirs(t, sweepUIDA, time.Hour, both...) },
+			workers: &fakeNodeActors{},
+		},
+		{
+			name: "RPC released the lock just before the request",
+			seed: func(t *testing.T) { seedActorDirs(t, sweepUIDA, old, both...) },
+			prepare: func(s *Atelet, w *fakeNodeActors) {
+				unlock, err := s.lockActor(context.Background(), sweepUIDA)
+				if err != nil {
+					panic(err)
+				}
+				unlock()
+			},
+			workers:     &fakeNodeActors{},
+			wantRemoved: true,
+		},
+		{
 			name:    "dry run",
 			seed:    func(t *testing.T) { seedActorDirs(t, sweepUIDA, old, both...) },
 			workers: &fakeNodeActors{},
@@ -246,7 +337,7 @@ func TestActorDirSweep(t *testing.T) {
 				tt.prepare(s, tt.workers)
 			}
 			var seeded []string
-			for _, uid := range []string{sweepUIDA, "not-an-actor"} {
+			for _, uid := range []string{sweepUIDA, strings.ToUpper(sweepUIDA), "not-an-actor"} {
 				for _, p := range []string{ateletpath.ActorPath(uid), ateletpath.ActorSnapshotPath(uid)} {
 					if pathExists(t, p) {
 						seeded = append(seeded, p)
@@ -312,8 +403,28 @@ func TestActorDirSweep_RunsAtStart(t *testing.T) {
 		sw.run(ctx)
 	}()
 	<-workers.calls
+	// The ticker exists once the first pass ends.
+	fake := sw.clock.(*clocktesting.FakeClock)
+	for !fake.HasWaiters() {
+		runtime.Gosched()
+	}
+	fake.Step(sw.period)
+	<-workers.calls
 	cancel()
 	<-done
+}
+
+// A pass that starts after ctx ends removes nothing.
+func TestActorDirSweep_Canceled(t *testing.T) {
+	useTempNodeDirs(t)
+	seedActorDirs(t, sweepUIDA, 2*time.Hour, "actors", "snapshots")
+	sw, _ := newTestSweeper(t, &fakeNodeActors{}, false)
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	sw.pass(ctx)
+	if !pathExists(t, ateletpath.ActorPath(sweepUIDA)) {
+		t.Error("directories removed after cancel")
+	}
 }
 
 func TestValidateActorDirSweepFlags(t *testing.T) {

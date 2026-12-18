@@ -194,7 +194,7 @@ func (w *actorDirSweeper) sweepActor(ctx context.Context, uid string, sentAt int
 
 // oldEnough reports whether the newest change under the actor's two
 // directories, or their direct children, is older than the minimum age. It
-// returns false when it cannot tell.
+// returns false when it cannot tell or when either path is not a directory.
 func (w *actorDirSweeper) oldEnough(ctx context.Context, uid string) bool {
 	var newest time.Time
 	note := func(path string) bool {
@@ -210,6 +210,10 @@ func (w *actorDirSweeper) oldEnough(ctx context.Context, uid string) bool {
 		return true
 	}
 	for _, dir := range []string{ateletpath.ActorPath(uid), ateletpath.ActorSnapshotPath(uid)} {
+		// A symlink or file in either root is not an atelet directory: keep it.
+		if fi, err := os.Lstat(dir); err == nil && !fi.IsDir() {
+			return false
+		}
 		if !note(dir) {
 			return false
 		}

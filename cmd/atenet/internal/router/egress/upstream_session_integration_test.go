@@ -195,8 +195,12 @@ func upstreamSessionConfig(t *testing.T, manifestPath, caPath string, gatewayPor
 			continue
 		}
 		tlsContext := cluster["transport_socket"].(map[string]any)["typed_config"].(map[string]any)["common_tls_context"].(map[string]any)
-		// The manifest reads the CA through SDS; the harness has no SDS file.
+		// The manifest reads the CA through SDS and has a client certificate
+		// socket that fetches from SDS. The harness has no SDS server, and the
+		// test sends no client certificate.
 		delete(tlsContext, "validation_context_sds_secret_config")
+		delete(cluster, "transport_socket_matches")
+		delete(cluster, "transport_socket_matcher")
 		tlsContext["validation_context"] = map[string]any{"trusted_ca": map[string]any{"filename": caPath}}
 		dnsCache = cluster["cluster_type"].(map[string]any)["typed_config"].(map[string]any)["dns_cache_config"].(map[string]any)
 		delete(dnsCache, "resolved_address_filter")

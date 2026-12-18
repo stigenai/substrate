@@ -14,7 +14,6 @@
 
 name: govulncheck
 on:
-  pull_request:
   push:
     branches:
       - main

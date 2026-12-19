@@ -44,9 +44,8 @@ type WalkFunc func(dir *os.Root, name, path string, info fs.FileInfo) error
 // Walk calls fn for name in dir and for everything below it, parents first,
 // in directory order. It is for trees that a less trusted process can write.
 //
-// Walk opens each directory relative to its parent with O_DIRECTORY,
-// O_NOFOLLOW and O_NONBLOCK, and only if it is the same inode that Lstat
-// reported. An entry that was replaced since then, by a symlink, a FIFO or
+// Walk opens each directory relative to its parent with O_DIRECTORY and
+// O_NOFOLLOW, and only if it is the same inode that Lstat reported. An entry that was replaced since then, by a symlink, a FIFO or
 // another file, is skipped. Walk follows no symlink below dir, so it visits
 // each path one time. Walk reads each directory in batches of 64 names, so a
 // directory with many entries does not take much memory. A path longer than
@@ -88,10 +87,10 @@ func walk(dir *os.Root, parent *os.File, name, path string, fn WalkFunc) error {
 	}
 	// fn or the actor can replace name here, so open it without a symlink
 	// or a blocking open, and compare the inode with the one that Lstat saw.
-	fd, err := unix.Openat(int(parent.Fd()), name, unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_NONBLOCK|unix.O_CLOEXEC, 0)
+	fd, err := unix.Openat(int(parent.Fd()), name, unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
 	if err != nil {
 		switch err {
-		case unix.ENOENT, unix.ENOTDIR, unix.ELOOP, unix.ENXIO:
+		case unix.ENOENT, unix.ENOTDIR, unix.ELOOP:
 			return nil
 		}
 		return &fs.PathError{Op: "openat", Path: path, Err: err}

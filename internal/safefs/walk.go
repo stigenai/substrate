@@ -90,7 +90,7 @@ func walk(dir *os.Root, parent *os.File, name, path string, fn WalkFunc) error {
 	fd, err := unix.Openat(int(parent.Fd()), name, unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
 	if err != nil {
 		switch err {
-		case unix.ENOENT, unix.ENOTDIR, unix.ELOOP:
+		case unix.ENOENT, unix.ENOTDIR:
 			return nil
 		}
 		return &fs.PathError{Op: "openat", Path: path, Err: err}
@@ -101,7 +101,17 @@ func walk(dir *os.Root, parent *os.File, name, path string, fn WalkFunc) error {
 	if err != nil {
 		return err
 	}
-	if !os.SameFile(info, st) {
+	// Some kernels, gVisor among them, follow a symlink to a directory
+	// despite O_NOFOLLOW with O_DIRECTORY. Lstat tells a symlink to the
+	// directory from the directory.
+	cur, err := dir.Lstat(name)
+	if err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil
+		}
+		return err
+	}
+	if !os.SameFile(info, st) || !os.SameFile(st, cur) {
 		return nil
 	}
 	// ponytail: os.Root has no constructor from a descriptor. /proc/self/fd

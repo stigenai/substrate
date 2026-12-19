@@ -56,6 +56,8 @@ func TestWalk(t *testing.T) {
 		onEntry func(t *testing.T, root, outside, rel string) error
 		want    []string
 		wantErr string
+		// absent lists paths that the walk must not visit.
+		absent []string
 	}{
 		{
 			name: "entries once, parents first",
@@ -144,8 +146,9 @@ func TestWalk(t *testing.T) {
 				}
 				return nil
 			},
-			// The walk can reach x or not, so only the checks for
-			// duplicates and for parents first apply.
+			// The walk can reach x or not, so want is empty. It must not
+			// reach x through the symlink.
+			absent: []string{"victim/f"},
 		},
 		{
 			name: "entry removed in fn",
@@ -271,6 +274,11 @@ func TestWalk(t *testing.T) {
 				}
 				if p != "" && filepath.Dir(p) == "." && got[0] != "" {
 					t.Errorf("visited %q before the root", p)
+				}
+			}
+			for _, p := range tc.absent {
+				if slices.Contains(got, p) {
+					t.Errorf("visited %q", p)
 				}
 			}
 			if tc.want != nil {

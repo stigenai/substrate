@@ -22,6 +22,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 	"testing"
 )
 
@@ -106,6 +107,45 @@ func TestWalk(t *testing.T) {
 				return nil
 			},
 			want: []string{"", "sibling", "sibling/f", "victim"},
+		},
+		{
+			name: "swap for a FIFO",
+			setup: func(t *testing.T, root, _ string) {
+				mustWrite(t, filepath.Join(root, "victim", "f"))
+			},
+			onEntry: func(t *testing.T, root, _, rel string) error {
+				if rel == "victim" {
+					p := filepath.Join(root, rel)
+					if err := os.RemoveAll(p); err != nil {
+						t.Fatal(err)
+					}
+					if err := syscall.Mkfifo(p, 0o600); err != nil {
+						t.Fatal(err)
+					}
+				}
+				return nil
+			},
+			want: []string{"", "victim"},
+		},
+		{
+			name: "swap for a symlink to a renamed copy",
+			setup: func(t *testing.T, root, _ string) {
+				mustWrite(t, filepath.Join(root, "victim", "f"))
+			},
+			onEntry: func(t *testing.T, root, _, rel string) error {
+				if rel == "victim" {
+					p := filepath.Join(root, rel)
+					if err := os.Rename(p, filepath.Join(root, "x")); err != nil {
+						t.Fatal(err)
+					}
+					if err := os.Symlink("x", p); err != nil {
+						t.Fatal(err)
+					}
+				}
+				return nil
+			},
+			// The walk can reach x or not, so only the checks for
+			// duplicates and for parents first apply.
 		},
 		{
 			name: "entry removed in fn",
@@ -221,6 +261,17 @@ func TestWalk(t *testing.T) {
 				}
 			} else if err != nil {
 				t.Fatal(err)
+			}
+			for i, p := range got {
+				if slices.Contains(got[:i], p) {
+					t.Errorf("visited %q more than once", p)
+				}
+				if p != "" && !slices.Contains(got[:i], filepath.Dir(p)) && filepath.Dir(p) != "." {
+					t.Errorf("visited %q before its parent", p)
+				}
+				if p != "" && filepath.Dir(p) == "." && got[0] != "" {
+					t.Errorf("visited %q before the root", p)
+				}
 			}
 			if tc.want != nil {
 				slices.Sort(got)

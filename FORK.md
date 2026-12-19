@@ -328,6 +328,16 @@ new files have no entry: `aws`, `static-worker` and `layerfs-e2e`.
   file (`atelet-disk-usage`) that uses it too.
 - **Remove when:** upstream merges it.
 
+### x-net-bump
+
+- **Status:** `merged`
+- **Upstream files:** `go.mod`, `go.sum`, `tools/apitool/go.mod`,
+  `tools/apitool/go.sum` and `vendor/`.
+- **Reason:** govulncheck reports GO-2026-7051 in golang.org/x/net v0.62.0.
+  Upstream `main` has v0.64.0 (agent-substrate/substrate#4591, commit
+  698e868b55), but no upstream release has it yet.
+- **Remove when:** the stack moves to an upstream tag with x/net v0.64.0 or newer.
+
 ## Proto fields and migrations
 
 Upstream v1.1.0 took numbers that the fork used on v1.0.1. The fork now uses:

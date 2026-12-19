@@ -137,7 +137,8 @@ func TestWalk(t *testing.T) {
 			onEntry: func(t *testing.T, root, _, rel string) error {
 				if rel == "victim" {
 					p := filepath.Join(root, rel)
-					if err := os.RemoveAll(p); err != nil {
+					// Keep the old directory alive so the new one gets a new inode.
+					if err := os.Rename(p, p+".old"); err != nil {
 						t.Fatal(err)
 					}
 					mustWrite(t, filepath.Join(p, "g"))

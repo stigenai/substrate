@@ -21,43 +21,54 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-	"syscall"
+
+	"golang.org/x/sys/unix"
 )
 
 const (
 	// walkBatch is the number of names Walk reads from a directory at once.
 	walkBatch = 64
-	// maxWalkPath bounds the depth of the walk, and so its open descriptors.
+	// maxWalkPath bounds the depth of the walk. A level uses a path of at
+	// least two bytes and two descriptors, so a walk holds about 4096
+	// descriptors at most.
 	maxWalkPath = 4096
 )
 
 // WalkFunc is called for each entry that Walk visits. dir is a root for the
 // directory that holds the entry and name is the entry's name in dir. path is
-// the entry's path for messages, and info is its Lstat result. fn can modify
-// the entry only through dir, which stays inside its directory.
+// the path of the root that Walk got, joined with the names below it. info is
+// the entry's Lstat result. fn can modify the entry only through dir, which
+// stays inside its directory.
 type WalkFunc func(dir *os.Root, name, path string, info fs.FileInfo) error
 
 // Walk calls fn for name in dir and for everything below it, parents first,
 // in directory order. It is for trees that a less trusted process can write.
 //
-// Walk opens each directory relative to its parent, and only if it is the
-// same inode that Lstat reported. An entry that was replaced since then,
-// including by a symlink, is skipped, and Walk never follows a symlink. Walk
-// reads each directory in batches of 64 names, so a directory with many
-// entries does not take much memory. A path longer than 4096 bytes is an
-// error. An entry that is gone is skipped.
+// Walk opens each directory relative to its parent with O_DIRECTORY,
+// O_NOFOLLOW and O_NONBLOCK, and only if it is the same inode that Lstat
+// reported. An entry that was replaced since then, by a symlink, a FIFO or
+// another file, is skipped. Walk follows no symlink below dir, so it visits
+// each path one time. Walk reads each directory in batches of 64 names, so a
+// directory with many entries does not take much memory. A path longer than
+// 4096 bytes is an error. An entry that is gone is skipped.
 //
 // fn can return fs.SkipDir like an fs.WalkDirFunc does. Any other error from
 // fn or from the file system stops the walk and is returned.
 func Walk(dir *os.Root, name string, fn WalkFunc) error {
-	err := walk(dir, name, filepath.Join(dir.Name(), name), fn)
+	d, err := dir.Open(".")
+	if err != nil {
+		return err
+	}
+	defer d.Close()
+	err = walk(dir, d, name, filepath.Join(dir.Name(), name), fn)
 	if errors.Is(err, fs.SkipDir) {
 		return nil
 	}
 	return err
 }
 
-func walk(dir *os.Root, name, path string, fn WalkFunc) error {
+// walk visits name in dir. parent is dir opened as a file.
+func walk(dir *os.Root, parent *os.File, name, path string, fn WalkFunc) error {
 	if len(path) > maxWalkPath {
 		return fmt.Errorf("%s: path is longer than %d bytes", path[:64], maxWalkPath)
 	}
@@ -75,32 +86,37 @@ func walk(dir *os.Root, name, path string, fn WalkFunc) error {
 	if err != nil || !info.IsDir() {
 		return err
 	}
-	// fn or the actor can replace name here. Root.OpenRoot follows a symlink
-	// inside dir, so compare the inode with the one that Lstat saw.
-	child, err := dir.OpenRoot(name)
+	// fn or the actor can replace name here, so open it without a symlink
+	// or a blocking open, and compare the inode with the one that Lstat saw.
+	fd, err := unix.Openat(int(parent.Fd()), name, unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_NONBLOCK|unix.O_CLOEXEC, 0)
 	if err != nil {
-		if gone(dir, name) {
+		switch err {
+		case unix.ENOENT, unix.ENOTDIR, unix.ELOOP, unix.ENXIO:
 			return nil
 		}
-		return err
+		return &fs.PathError{Op: "openat", Path: path, Err: err}
 	}
-	defer child.Close()
-	st, err := child.Stat(".")
+	f := os.NewFile(uintptr(fd), path)
+	defer f.Close()
+	st, err := f.Stat()
 	if err != nil {
 		return err
 	}
 	if !os.SameFile(info, st) {
 		return nil
 	}
-	f, err := child.Open(".")
+	// ponytail: os.Root has no constructor from a descriptor. /proc/self/fd
+	// names the checked directory on Linux, where atelet runs. Use a Root
+	// from a descriptor if the standard library adds one.
+	child, err := os.OpenRoot(fmt.Sprintf("/proc/self/fd/%d", fd))
 	if err != nil {
 		return err
 	}
-	defer f.Close()
+	defer child.Close()
 	for {
 		names, err := f.Readdirnames(walkBatch)
 		for _, n := range names {
-			if err := walk(child, n, filepath.Join(path, n), fn); err != nil {
+			if err := walk(child, f, n, filepath.Join(path, n), fn); err != nil {
 				// SkipDir from a file skips the rest of its directory.
 				if errors.Is(err, fs.SkipDir) {
 					return nil
@@ -115,14 +131,4 @@ func walk(dir *os.Root, name, path string, fn WalkFunc) error {
 			return err
 		}
 	}
-}
-
-// gone reports whether name no longer exists or is not a directory, so an
-// OpenRoot error for it is not a fault.
-func gone(dir *os.Root, name string) bool {
-	cur, err := dir.Lstat(name)
-	if err != nil {
-		return errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ENOTDIR)
-	}
-	return !cur.IsDir()
 }

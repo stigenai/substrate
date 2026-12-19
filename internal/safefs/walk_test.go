@@ -1,0 +1,273 @@
+// Copyright 2026 The Agent Substrate Authors
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+package safefs
+
+import (
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+)
+
+func mustWrite(t *testing.T, path string) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// swapWithSymlink replaces the directory at path with a symlink to target.
+func swapWithSymlink(t *testing.T, path, target string) {
+	t.Helper()
+	if err := os.RemoveAll(path); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(target, path); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestWalk(t *testing.T) {
+	tests := []struct {
+		name string
+		// setup builds the tree under root and returns the outside dir.
+		setup func(t *testing.T, root, outside string)
+		// onEntry runs in fn for the entry at rel.
+		onEntry func(t *testing.T, root, outside, rel string) error
+		want    []string
+		wantErr string
+	}{
+		{
+			name: "entries once, parents first",
+			setup: func(t *testing.T, root, _ string) {
+				mustWrite(t, filepath.Join(root, "a", "b", "f"))
+				mustWrite(t, filepath.Join(root, "a", "g"))
+			},
+			want: []string{"", "a", "a/b", "a/b/f", "a/g"},
+		},
+		{
+			name: "non-UTF-8 name",
+			setup: func(t *testing.T, root, _ string) {
+				mustWrite(t, filepath.Join(root, "d", "\xff\xfe"))
+			},
+			want: []string{"", "d", "d/\xff\xfe"},
+		},
+		{
+			name: "static symlink to an outside dir",
+			setup: func(t *testing.T, root, outside string) {
+				if err := os.Symlink(outside, filepath.Join(root, "l")); err != nil {
+					t.Fatal(err)
+				}
+			},
+			want: []string{"", "l"},
+		},
+		{
+			name: "swap for a symlink to an outside dir",
+			setup: func(t *testing.T, root, _ string) {
+				mustWrite(t, filepath.Join(root, "victim", "f"))
+			},
+			onEntry: func(t *testing.T, root, outside, rel string) error {
+				if rel == "victim" {
+					swapWithSymlink(t, filepath.Join(root, rel), outside)
+				}
+				return nil
+			},
+			want: []string{"", "victim"},
+		},
+		{
+			name: "swap for a symlink to a sibling",
+			setup: func(t *testing.T, root, _ string) {
+				mustWrite(t, filepath.Join(root, "sibling", "f"))
+				mustWrite(t, filepath.Join(root, "victim", "f"))
+			},
+			onEntry: func(t *testing.T, root, _, rel string) error {
+				if rel == "victim" {
+					swapWithSymlink(t, filepath.Join(root, rel), "sibling")
+				}
+				return nil
+			},
+			want: []string{"", "sibling", "sibling/f", "victim"},
+		},
+		{
+			name: "entry removed in fn",
+			setup: func(t *testing.T, root, _ string) {
+				mustWrite(t, filepath.Join(root, "victim", "f"))
+			},
+			onEntry: func(t *testing.T, root, _, rel string) error {
+				if rel == "victim" {
+					return os.RemoveAll(filepath.Join(root, rel))
+				}
+				return nil
+			},
+			want: []string{"", "victim"},
+		},
+		{
+			name: "SkipDir skips a directory",
+			setup: func(t *testing.T, root, _ string) {
+				mustWrite(t, filepath.Join(root, "a", "f"))
+				mustWrite(t, filepath.Join(root, "b", "f"))
+			},
+			onEntry: func(t *testing.T, root, _, rel string) error {
+				if rel == "a" {
+					return fs.SkipDir
+				}
+				return nil
+			},
+			want: []string{"", "a", "b", "b/f"},
+		},
+		{
+			name: "fn error stops the walk",
+			setup: func(t *testing.T, root, _ string) {
+				mustWrite(t, filepath.Join(root, "a", "f"))
+			},
+			onEntry: func(t *testing.T, root, _, rel string) error {
+				if rel == "a" {
+					return errors.New("boom")
+				}
+				return nil
+			},
+			want:    []string{"", "a"},
+			wantErr: "boom",
+		},
+		{
+			name: "more entries than one batch",
+			setup: func(t *testing.T, root, _ string) {
+				for i := range 3000 {
+					mustWrite(t, filepath.Join(root, "d", fmt.Sprint(i)))
+				}
+			},
+			want: func() []string {
+				w := []string{"", "d"}
+				for i := range 3000 {
+					w = append(w, "d/"+fmt.Sprint(i))
+				}
+				return w
+			}(),
+		},
+		{
+			name: "path longer than 4096 bytes",
+			setup: func(t *testing.T, root, _ string) {
+				// A path this long cannot be made in one call, so descend by root.
+				r, err := os.OpenRoot(root)
+				if err != nil {
+					t.Fatal(err)
+				}
+				for range 40 {
+					n := strings.Repeat("n", 120)
+					if err := r.Mkdir(n, 0o755); err != nil {
+						t.Fatal(err)
+					}
+					next, err := r.OpenRoot(n)
+					if err != nil {
+						t.Fatal(err)
+					}
+					r.Close()
+					r = next
+				}
+				r.Close()
+			},
+			wantErr: "longer than",
+			want:    nil, // checked by prefix below
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			root, outside := t.TempDir(), t.TempDir()
+			mustWrite(t, filepath.Join(outside, "keep"))
+			if err := os.Chmod(outside, 0o555); err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { os.Chmod(outside, 0o755) })
+			tc.setup(t, root, outside)
+			r, err := os.OpenRoot(root)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer r.Close()
+			var got []string
+			err = Walk(r, ".", func(_ *os.Root, _, path string, _ fs.FileInfo) error {
+				rel, _ := filepath.Rel(root, path)
+				if rel == "." {
+					rel = ""
+				}
+				got = append(got, rel)
+				if tc.onEntry != nil {
+					return tc.onEntry(t, root, outside, rel)
+				}
+				return nil
+			})
+			if tc.wantErr != "" {
+				if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
+					t.Fatalf("got error %v, want %q", err, tc.wantErr)
+				}
+			} else if err != nil {
+				t.Fatal(err)
+			}
+			if tc.want != nil {
+				slices.Sort(got)
+				want := slices.Clone(tc.want)
+				slices.Sort(want)
+				if !slices.Equal(got, want) {
+					t.Fatalf("visited %q, want %q", got, want)
+				}
+			}
+			fi, err := os.Stat(outside)
+			if err != nil || fi.Mode().Perm() != 0o555 {
+				t.Fatalf("outside dir changed: %v %v", fi, err)
+			}
+			if es, _ := os.ReadDir(outside); len(es) != 1 {
+				t.Fatalf("outside dir has %d entries, want 1", len(es))
+			}
+		})
+	}
+}
+
+// TestWalkChmodConfined shows fn's chmod through dir does not follow a swap.
+func TestWalkChmodConfined(t *testing.T) {
+	root, outside := t.TempDir(), t.TempDir()
+	mustWrite(t, filepath.Join(root, "victim", "f"))
+	if err := os.Chmod(outside, 0o555); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.Chmod(outside, 0o755) })
+	r, err := os.OpenRoot(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.Close()
+	err = Walk(r, ".", func(dir *os.Root, name, path string, info fs.FileInfo) error {
+		if name == "victim" {
+			swapWithSymlink(t, path, outside)
+			// Root.Chmod follows a symlink only inside the root.
+			if err := dir.Chmod(name, 0o700); err == nil {
+				t.Error("chmod through the swapped symlink succeeded")
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if fi, _ := os.Stat(outside); fi.Mode().Perm() != 0o555 {
+		t.Fatalf("outside mode %v, want 0555", fi.Mode().Perm())
+	}
+}

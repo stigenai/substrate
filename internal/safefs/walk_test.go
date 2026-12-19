@@ -246,9 +246,7 @@ func TestWalk(t *testing.T) {
 				}
 				r.Close()
 			},
-			wantErr: "longer than",
-			want:    nil, // checked by prefix below
-		},
+			wantErr: "longer than"},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {

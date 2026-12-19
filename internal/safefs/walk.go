@@ -37,7 +37,7 @@ const (
 // WalkFunc is called for each entry that Walk visits. dir is a root for the
 // directory that holds the entry and name is the entry's name in dir. path is
 // the path of the root that Walk got, joined with the names below it. info is
-// the entry's Lstat result. fn can modify the entry only through dir, which
+// the entry's Lstat result. fn must modify the entry only through dir, which
 // stays inside its directory.
 type WalkFunc func(dir *os.Root, name, path string, info fs.FileInfo) error
 
@@ -45,8 +45,9 @@ type WalkFunc func(dir *os.Root, name, path string, info fs.FileInfo) error
 // in directory order. It is for trees that a less trusted process can write.
 //
 // Walk opens each directory relative to its parent with O_DIRECTORY and
-// O_NOFOLLOW, and only if it is the same inode that Lstat reported. An entry that was replaced since then, by a symlink, a FIFO or
-// another file, is skipped. Walk follows no symlink below dir, so it visits
+// O_NOFOLLOW, and only if it is the same inode that
+// Lstat reported. An entry that was replaced since then, by a symlink, a FIFO
+// or another file, is skipped. Walk follows no symlink below dir, so it visits
 // each path one time. Walk reads each directory in batches of 64 names, so a
 // directory with many entries does not take much memory. A path longer than
 // 4096 bytes is an error. An entry that is gone is skipped.
@@ -90,7 +91,7 @@ func walk(dir *os.Root, parent *os.File, name, path string, fn WalkFunc) error {
 	fd, err := unix.Openat(int(parent.Fd()), name, unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
 	if err != nil {
 		switch err {
-		case unix.ENOENT, unix.ENOTDIR:
+		case unix.ENOENT, unix.ENOTDIR, unix.ELOOP:
 			return nil
 		}
 		return &fs.PathError{Op: "openat", Path: path, Err: err}
@@ -114,12 +115,12 @@ func walk(dir *os.Root, parent *os.File, name, path string, fn WalkFunc) error {
 	if !os.SameFile(info, st) || !os.SameFile(st, cur) {
 		return nil
 	}
-	// ponytail: os.Root has no constructor from a descriptor. /proc/self/fd
-	// names the checked directory on Linux, where atelet runs. Use a Root
-	// from a descriptor if the standard library adds one.
-	child, err := os.OpenRoot(fmt.Sprintf("/proc/self/fd/%d", fd))
+	child, err := childRoot(dir, name, f, st)
 	if err != nil {
 		return err
+	}
+	if child == nil {
+		return nil
 	}
 	defer child.Close()
 	for {

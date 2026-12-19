@@ -130,6 +130,23 @@ func TestWalk(t *testing.T) {
 			want: []string{"", "victim"},
 		},
 		{
+			name: "swap for another directory",
+			setup: func(t *testing.T, root, _ string) {
+				mustWrite(t, filepath.Join(root, "victim", "f"))
+			},
+			onEntry: func(t *testing.T, root, _, rel string) error {
+				if rel == "victim" {
+					p := filepath.Join(root, rel)
+					if err := os.RemoveAll(p); err != nil {
+						t.Fatal(err)
+					}
+					mustWrite(t, filepath.Join(p, "g"))
+				}
+				return nil
+			},
+			want: []string{"", "victim"},
+		},
+		{
 			name: "swap for a symlink to a renamed copy",
 			setup: func(t *testing.T, root, _ string) {
 				mustWrite(t, filepath.Join(root, "victim", "f"))

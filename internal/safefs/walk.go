@@ -79,7 +79,7 @@ func walk(dir *os.Root, name, path string, fn WalkFunc) error {
 	// inside dir, so compare the inode with the one that Lstat saw.
 	child, err := dir.OpenRoot(name)
 	if err != nil {
-		if gone(dir, name, info) {
+		if gone(dir, name) {
 			return nil
 		}
 		return err
@@ -117,12 +117,12 @@ func walk(dir *os.Root, name, path string, fn WalkFunc) error {
 	}
 }
 
-// gone reports whether name is no longer the directory that info describes,
-// or is a symlink, so an OpenRoot error for it is not a fault.
-func gone(dir *os.Root, name string, info fs.FileInfo) bool {
+// gone reports whether name no longer exists or is not a directory, so an
+// OpenRoot error for it is not a fault.
+func gone(dir *os.Root, name string) bool {
 	cur, err := dir.Lstat(name)
 	if err != nil {
 		return errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ENOTDIR)
 	}
-	return !cur.IsDir() || !os.SameFile(info, cur)
+	return !cur.IsDir()
 }

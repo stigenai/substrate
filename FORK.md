@@ -315,6 +315,19 @@ new files have no entry: `aws`, `static-worker` and `layerfs-e2e`.
   An Aborted error no longer replaces a stored error of another code.
 - **Remove when:** upstream merges it.
 
+### atelet-nofollow-walk
+
+- **Status:** `candidate`
+- **Upstream files:** `internal/imagecache/removeall.go`,
+  `internal/safefs/walk.go` and their tests.
+- **Reason:** `filepath.WalkDir` opens each directory by path and reads all its
+  entries at once. An actor in a microVM can write the host rootfs upper. It
+  can swap a directory for a symlink during the walk, so atelet (root) changes
+  a mode outside the bundle. `safefs.Walk` opens each directory relative to its
+  parent and reads 64 names at a time. `cmd/atelet/diskusage.go` is a fork
+  file (`atelet-disk-usage`) that uses it too.
+- **Remove when:** upstream merges it.
+
 ## Proto fields and migrations
 
 Upstream v1.1.0 took numbers that the fork used on v1.0.1. The fork now uses:

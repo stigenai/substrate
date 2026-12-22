@@ -18,6 +18,8 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+
+	"go.ate.dev/substrate/internal/safefs"
 )
 
 // RemoveAllWritable removes path and everything under it, first making every
@@ -27,15 +29,22 @@ import (
 // with EACCES. They also keep the image's owners, so removing them takes the
 // capabilities manifests/ate-install/atelet.yaml grants atelet. An
 // unprivileged caller owns every entry it unpacked.
+//
+// The tree can be one that an actor wrote, so the walk never follows a
+// symlink, and each chmod stays inside the directory that holds the entry.
 func RemoveAllWritable(path string) error {
-	// Make dirs traversable/writable top-down (WalkDir visits a directory before
-	// reading it, so chmod here lets the walk descend into otherwise-unreadable
-	// dirs). Best-effort: ignore errors and let os.RemoveAll surface real ones.
-	_ = filepath.WalkDir(path, func(p string, d fs.DirEntry, err error) error {
-		if err == nil && d.IsDir() {
-			_ = os.Chmod(p, 0o700)
-		}
-		return nil
-	})
+	// Make dirs traversable/writable top-down (Walk calls fn for a directory
+	// before reading it, so chmod here lets the walk descend into otherwise-
+	// unreadable dirs). Best-effort: ignore errors and let os.RemoveAll surface
+	// real ones.
+	if parent, err := os.OpenRoot(filepath.Dir(path)); err == nil {
+		_ = safefs.Walk(parent, filepath.Base(path), func(dir *os.Root, name, _ string, info fs.FileInfo) error {
+			if info.IsDir() {
+				_ = dir.Chmod(name, 0o700)
+			}
+			return nil
+		})
+		parent.Close()
+	}
 	return os.RemoveAll(path)
 }

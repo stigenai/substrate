@@ -35,6 +35,7 @@ import (
 	"go.ate.dev/substrate/cmd/atelet/internal/sparsefile"
 	"go.ate.dev/substrate/internal/ateattr"
 	"go.ate.dev/substrate/internal/nodepath"
+	"go.ate.dev/substrate/internal/safefs"
 )
 
 const (
@@ -136,36 +137,27 @@ func dirAllocatedBytes(root string, mounts map[string]bool) (int64, error) {
 	if !fi.IsDir() {
 		return 0, fmt.Errorf("%s is not a directory", root)
 	}
+	parent, err := os.OpenRoot(filepath.Dir(root))
+	if err != nil {
+		return 0, err
+	}
+	defer parent.Close()
 	var total int64
-	err = filepath.WalkDir(root, visitAllocated(mounts, &total))
+	err = safefs.Walk(parent, filepath.Base(root), visitAllocated(mounts, &total))
 	return total, err
 }
 
-// visitAllocated returns the WalkDir callback that adds the allocated bytes of
-// each entry to total.
-func visitAllocated(mounts map[string]bool, total *int64) fs.WalkDirFunc {
-	return func(path string, d fs.DirEntry, err error) error {
+// visitAllocated returns the safefs.Walk callback that adds the allocated
+// bytes of each entry to total. The atelet container has DAC_OVERRIDE, so a
+// permission error stops the walk: skipping it would give a silent low total.
+func visitAllocated(mounts map[string]bool, total *int64) safefs.WalkFunc {
+	return func(_ *os.Root, _, path string, info fs.FileInfo) error {
 		if mounts[path] {
 			// A file mount skips only itself: SkipDir on a file skips its siblings.
-			if d != nil && d.IsDir() {
+			if info.IsDir() {
 				return fs.SkipDir
 			}
 			return nil
-		}
-		if errors.Is(err, fs.ErrNotExist) {
-			return nil
-		}
-		// The atelet container has DAC_OVERRIDE, so a permission error is a
-		// fault, and skipping it would give a silent low total.
-		if err != nil {
-			return err
-		}
-		info, err := d.Info()
-		if errors.Is(err, fs.ErrNotExist) {
-			return nil
-		}
-		if err != nil {
-			return err
 		}
 		*total += countedBytes(info)
 		return nil

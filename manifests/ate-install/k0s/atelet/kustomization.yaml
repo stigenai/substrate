@@ -38,6 +38,14 @@ patches:
       spec:
         template:
           spec:
+            # Only labeled worker nodes. ate-setup waits for atelet on every
+            # selected node, and the fleet has nodes that are often offline.
+            affinity:
+              nodeAffinity:
+                requiredDuringSchedulingIgnoredDuringExecution:
+                  nodeSelectorTerms:
+                  - matchExpressions:
+                    - {key: ate.dev/substrate-version, operator: Exists}
             initContainers:
             - name: objectstore-plugin
               env:

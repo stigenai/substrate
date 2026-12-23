@@ -352,8 +352,7 @@ new files have no entry: `aws`, `static-worker` and `layerfs-e2e`.
 ### pgx-bump
 
 - **Status:** `merged`
-- **Upstream files:** `go.mod`, `go.sum`, `vendor/` and
-  `cmd/ateapi/internal/store/atepg/connect_test.go`.
+- **Upstream files:** `go.mod`, `go.sum` and `vendor/`.
 - **Reason:** pgx v5.11.0 keeps the read timeout of a canceled query. The next
   query on the same pooled connection then fails with `i/o timeout`
   (jackc/pgx#2673). Upstream `main` has v5.12.0

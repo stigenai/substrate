@@ -349,6 +349,19 @@ new files have no entry: `aws`, `static-worker` and `layerfs-e2e`.
 - **Remove when:** the fork's default branch is `main`, or upstream saves caches
   from the default branch.
 
+### pgx-bump
+
+- **Status:** `merged`
+- **Upstream files:** `go.mod`, `go.sum`, `vendor/` and
+  `cmd/ateapi/internal/store/atepg/connect_test.go`.
+- **Reason:** pgx v5.11.0 keeps the read timeout of a canceled query. The next
+  query on the same pooled connection then fails with `i/o timeout`
+  (jackc/pgx#2673). Upstream `main` has v5.12.0
+  (agent-substrate/substrate#4507, commit ca89b3db24), but no upstream release
+  has it yet.
+- **Remove when:** the stack moves to an upstream tag with pgx v5.12.0 or newer.
+  Keep the test.
+
 ## Proto fields and migrations
 
 Upstream v1.1.0 took numbers that the fork used on v1.0.1. The fork now uses:

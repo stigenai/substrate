@@ -338,6 +338,17 @@ new files have no entry: `aws`, `static-worker` and `layerfs-e2e`.
   698e868b55), but no upstream release has it yet.
 - **Remove when:** the stack moves to an upstream tag with x/net v0.64.0 or newer.
 
+### ci-lint-cache
+
+- **Status:** `fork-only`
+- **Upstream files:** `.github/workflows/pr-workflow.yaml` and `.golangci.yaml`.
+- **Reason:** upstream saves the Go caches only from `main`. The fork uses
+  `stigenai/main`, so each PR started cold and golangci-lint passed its 5m
+  timeout. The workflow now runs on a push to `stigenai/main` and saves the
+  unit and verify caches there. The lint timeout is 10m.
+- **Remove when:** the fork's default branch is `main`, or upstream saves caches
+  from the default branch.
+
 ## Proto fields and migrations
 
 Upstream v1.1.0 took numbers that the fork used on v1.0.1. The fork now uses:

@@ -17,7 +17,8 @@ on:
   pull_request:
   merge_group:
   push:
-    branches: [main, 'release-[0-9]+.[0-9]+']
+    # stigenai/main is the fork's default branch.
+    branches: [main, stigenai/main, 'release-[0-9]+.[0-9]+']
   schedule:
     # Weekly run on the default branch keeps the micro-VM asset cache warm (GitHub
     # evicts caches idle for 7 days). The push-to-main run populates the cache that
@@ -28,12 +29,12 @@ on:
 permissions:
   contents: read
 # Superseded pushes to a pull request are cancelled; every commit that lands on
-# main or a release branch still gets its own full run.
+# main, stigenai/main or a release branch still gets its own full run.
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
-# Caches are only saved from main. PRs and the merge queue restore main's
-# caches and save nothing, their entries are only visible to their own ref and
+# Only main saves caches. stigenai/main also saves unit-go and verify-go. PRs and
+# the merge queue restore the base branch's caches and save nothing, their entries are only visible to their own ref and
 # would evict main's under the 10GB repo limit.
 jobs:
   run-tests:
@@ -153,7 +154,7 @@ jobs:
         path: ${{ env.ARTIFACTS }}
         if-no-files-found: error
     - name: Save Go build cache
-      if: ${{ !cancelled() && github.ref == 'refs/heads/main' }}
+      if: ${{ !cancelled() && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/stigenai/main') }}
       uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
       with:
         path: |
@@ -188,7 +189,7 @@ jobs:
     - name: verify
       run: hack/verify-all.sh
     - name: Save Go build cache
-      if: ${{ !cancelled() && github.ref == 'refs/heads/main' }}
+      if: ${{ !cancelled() && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/stigenai/main') }}
       uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
       with:
         path: |

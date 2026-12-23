@@ -349,6 +349,15 @@ new files have no entry: `aws`, `static-worker` and `layerfs-e2e`.
 - **Remove when:** the fork's default branch is `main`, or upstream saves caches
   from the default branch.
 
+### ecr-release
+
+- **Status:** `fork-only`
+- **Upstream files:** `.github/workflows/release.yaml`.
+- **Reason:** stigenai publishes release images directly to shared-services ECR
+  (`469778645875.dkr.ecr.us-east-2.amazonaws.com/stigenai/substrate`) via
+  GitHub Actions OIDC (`gha-images-ecr`) instead of `ghcr.io` (`ent-sxn3`).
+- **Remove when:** stigenai stops publishing fork releases from GitHub Actions.
+
 ## Proto fields and migrations
 
 Upstream v1.1.0 took numbers that the fork used on v1.0.1. The fork now uses:

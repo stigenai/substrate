@@ -386,6 +386,51 @@ func TestActorResumer_Parking(t *testing.T) {
 		})
 	})
 
+	for _, tc := range []struct {
+		name     string
+		aborted  func(n int) bool // whether call n gets Aborted
+		want     codes.Code
+		minCalls int
+	}{
+		{"BudgetExpiryKeepsCapacityErrorOverLateAborted", func(n int) bool { return n >= 3 }, codes.ResourceExhausted, 3},
+		{"BudgetExpiryAllAbortedStaysAborted", func(int) bool { return true }, codes.Aborted, 2},
+		{"BudgetExpiryCapacityAfterAbortedReportsCapacity", func(n int) bool { return n == 1 }, codes.ResourceExhausted, 2},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				var mu sync.Mutex
+				var calls int
+				mock := &resumerMockClient{
+					resumeFn: func(ctx context.Context, in *ateapi.ResumeActorRequest, opts ...grpc.CallOption) (*ateapi.ResumeActorResponse, error) {
+						mu.Lock()
+						calls++
+						n := calls
+						mu.Unlock()
+						if tc.aborted(n) {
+							return nil, status.Error(codes.Aborted, "another operation is in progress for this actor")
+						}
+						return nil, status.Error(codes.ResourceExhausted, "no worker has room for the actor")
+					},
+				}
+
+				resumer := NewActorResumer(mock, withParking(ParkedRequestConfig{Max: 1, Budget: 1500 * time.Millisecond}))
+				_, _, err := resumer.ResumeActor(context.Background(), testActorRef)
+				if got := status.Code(err); got != tc.want {
+					t.Errorf("expected %v after park budget elapsed, got %v (err=%v)", tc.want, got, err)
+				}
+				var budget *budgetExhaustedError
+				if !errors.As(err, &budget) {
+					t.Errorf("expected the error to be marked as budget exhaustion, got %T (%v)", err, err)
+				}
+				mu.Lock()
+				defer mu.Unlock()
+				if calls < tc.minCalls {
+					t.Errorf("expected at least %d resume attempts, got %d", tc.minCalls, calls)
+				}
+			})
+		})
+	}
+
 	t.Run("ParksThroughUnavailableBlip", func(t *testing.T) {
 		synctest.Test(t, func(t *testing.T) {
 			var mu sync.Mutex

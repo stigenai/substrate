@@ -120,6 +120,21 @@ func TestDirAllocatedBytes(t *testing.T) {
 			},
 		},
 		{
+			name: "symlink to a directory outside root",
+			setup: func(t *testing.T, root string) ([]string, map[string]bool) {
+				target := filepath.Join(t.TempDir(), "dir")
+				writeData(t, filepath.Join(target, "big"), mib)
+				if err := os.MkdirAll(root, 0o755); err != nil {
+					t.Fatal(err)
+				}
+				l := filepath.Join(root, "l")
+				if err := os.Symlink(target, l); err != nil {
+					t.Fatal(err)
+				}
+				return []string{root, l}, nil
+			},
+		},
+		{
 			name:    "root is a regular file",
 			wantErr: true,
 			setup: func(t *testing.T, root string) ([]string, map[string]bool) {
@@ -210,37 +225,20 @@ func TestCountedBytes(t *testing.T) {
 	}
 }
 
-// errEntry is a DirEntry whose Info fails.
-type errEntry struct {
-	fs.DirEntry
-	dir bool
-	err error
-}
-
-func (e errEntry) IsDir() bool { return e.dir }
-
-func (e errEntry) Info() (fs.FileInfo, error) { return nil, e.err }
-
 func TestVisitAllocated(t *testing.T) {
-	boom := errors.New("boom")
 	tests := []struct {
 		name   string
 		path   string
-		entry  fs.DirEntry
-		err    error
+		info   fs.FileInfo
 		wantIs error
 	}{
-		{name: "directory mount point", path: "/m", entry: errEntry{dir: true, err: boom}, wantIs: fs.SkipDir},
-		{name: "file mount point", path: "/m", entry: errEntry{err: boom}},
-		{name: "entry removed during the walk", path: "/a", err: fs.ErrNotExist},
-		{name: "walk error", path: "/a", err: boom, wantIs: boom},
-		{name: "info of a removed entry", path: "/a", entry: errEntry{err: fs.ErrNotExist}},
-		{name: "info error", path: "/a", entry: errEntry{err: boom}, wantIs: boom},
+		{name: "directory mount point", path: "/m", info: fakeInfo{dir: true}, wantIs: fs.SkipDir},
+		{name: "file mount point", path: "/m", info: fakeInfo{}},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			var total int64
-			err := visitAllocated(map[string]bool{"/m": true}, &total)(tc.path, tc.entry, tc.err)
+			err := visitAllocated(map[string]bool{"/m": true}, &total)(nil, "m", tc.path, tc.info)
 			if !errors.Is(err, tc.wantIs) || (tc.wantIs == nil) != (err == nil) {
 				t.Fatalf("got %v, want %v", err, tc.wantIs)
 			}

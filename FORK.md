@@ -305,6 +305,50 @@ new files have no entry: `aws`, `static-worker` and `layerfs-e2e`.
   `atelet.disk.usage` for the image cache, the actor dirs and the snapshot dirs.
 - **Remove when:** upstream merges it.
 
+### router-keep-capacity-error
+
+- **Status:** `candidate`
+- **Upstream files:** `cmd/atenet/internal/router/ingress/resumer.go` and
+  `cmd/atenet/internal/router/ingress/resumer_test.go`.
+- **Reason:** a parked request keeps only the last retryable error. A late
+  lease conflict (Aborted) hid the capacity verdict, so the 503 body was wrong.
+  An Aborted error no longer replaces a stored error of another code.
+- **Remove when:** upstream merges it.
+
+### atelet-nofollow-walk
+
+- **Status:** `candidate`
+- **Upstream files:** `internal/imagecache/removeall.go`,
+  `internal/safefs/walk.go` and their tests.
+- **Reason:** `filepath.WalkDir` opens each directory by path and reads all its
+  entries at once. An actor in a microVM can write the host rootfs upper. It
+  can swap a directory for a symlink during the walk, so atelet (root) changes
+  a mode outside the bundle. `safefs.Walk` opens each directory relative to its
+  parent and reads 64 names at a time. `cmd/atelet/diskusage.go` is a fork
+  file (`atelet-disk-usage`) that uses it too.
+- **Remove when:** upstream merges it.
+
+### x-net-bump
+
+- **Status:** `merged`
+- **Upstream files:** `go.mod`, `go.sum`, `tools/apitool/go.mod`,
+  `tools/apitool/go.sum` and `vendor/`.
+- **Reason:** govulncheck reports GO-2026-7051 in golang.org/x/net v0.62.0.
+  Upstream `main` has v0.64.0 (agent-substrate/substrate#4591, commit
+  698e868b55), but no upstream release has it yet.
+- **Remove when:** the stack moves to an upstream tag with x/net v0.64.0 or newer.
+
+### ci-lint-cache
+
+- **Status:** `fork-only`
+- **Upstream files:** `.github/workflows/pr-workflow.yaml` and `.golangci.yaml`.
+- **Reason:** upstream saves the Go caches only from `main`. The fork uses
+  `stigenai/main`, so each PR started cold and golangci-lint passed its 5m
+  timeout. The workflow now runs on a push to `stigenai/main` and saves the
+  unit and verify caches there. The lint timeout is 10m.
+- **Remove when:** the fork's default branch is `main`, or upstream saves caches
+  from the default branch.
+
 ### ecr-release
 
 - **Status:** `fork-only`

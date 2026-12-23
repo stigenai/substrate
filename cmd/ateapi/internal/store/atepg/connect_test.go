@@ -15,6 +15,7 @@
 package atepg
 
 import (
+	"bytes"
 	"context"
 	"crypto/ecdsa"
 	"crypto/elliptic"
@@ -23,8 +24,10 @@ import (
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/pem"
+	"errors"
 	"fmt"
 	"math/big"
+	"net"
 	"os"
 	"path/filepath"
 	"strings"
@@ -32,6 +35,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 // TestPoolConfigRereadsRotatedCredentials covers the pod certificate rotation
@@ -388,4 +392,112 @@ func TestConnectSeparatesRuntimeAndDDLPrivileges(t *testing.T) {
 	if owner != ddlRole {
 		t.Errorf("OpenFGA table owner = %q, want stable owner role %q", owner, ddlRole)
 	}
+}
+
+// TestPoolReusesConnectionAfterLateCancel cancels a query after pgx has
+// buffered its response. The next query on the same connection must not get the
+// read timeout of the canceled one (jackc/pgx#2673).
+func TestPoolReusesConnectionAfterLateCancel(t *testing.T) {
+	requirePool(t)
+	cfg, err := poolConfig(containerDSN, "atepg")
+	if err != nil {
+		t.Fatalf("poolConfig: %v", err)
+	}
+	cfg.MaxConns = 1
+	conn := &lateCancelConn{responded: make(chan struct{}, 1), timedOut: make(chan struct{}, 1)}
+	dial := cfg.ConnConfig.DialFunc
+	cfg.ConnConfig.DialFunc = func(ctx context.Context, network, addr string) (net.Conn, error) {
+		c, err := dial(ctx, network, addr)
+		if err != nil || conn.Conn != nil {
+			return c, err
+		}
+		conn.Conn = c
+		return conn, nil
+	}
+	pool, err := pgxpool.NewWithConfig(t.Context(), cfg)
+	if err != nil {
+		t.Fatalf("NewWithConfig: %v", err)
+	}
+	defer pool.Close()
+
+	query := func(ctx context.Context) error {
+		var got int
+		return pool.QueryRow(ctx, "SELECT $1::int", 1).Scan(&got)
+	}
+	// Prepare the statement, so that the next write runs it.
+	if err := query(t.Context()); err != nil {
+		t.Fatalf("first query: %v", err)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	conn.cancel = cancel
+	if err := query(ctx); err != nil && !errors.Is(err, context.Canceled) {
+		t.Fatalf("canceled query: %v", err)
+	}
+	if ctx.Err() == nil {
+		t.Fatal("the query was not canceled")
+	}
+	if err := query(t.Context()); err != nil {
+		t.Errorf("query after the canceled one: %v", err)
+	}
+	if got := pool.Stat().NewConnsCount(); got != 1 {
+		t.Errorf("new connections = %d, want 1", got)
+	}
+}
+
+// lateCancelConn holds one write open until pgx's background reader has read
+// the whole response, then cancels the query and waits for the read to time out.
+type lateCancelConn struct {
+	net.Conn
+	cancel    context.CancelFunc // set to arm the next write
+	responded chan struct{}
+	timedOut  chan struct{}
+}
+
+func (c *lateCancelConn) Read(b []byte) (int, error) {
+	n, err := c.Conn.Read(b)
+	// ReadyForQuery, idle: the last message of a response.
+	if bytes.HasSuffix(b[:n], []byte{'Z', 0, 0, 0, 5, 'I'}) {
+		select {
+		case c.responded <- struct{}{}:
+		default:
+		}
+	}
+	var netErr net.Error
+	if errors.As(err, &netErr) && netErr.Timeout() {
+		select {
+		case c.timedOut <- struct{}{}:
+		default:
+		}
+	}
+	return n, err
+}
+
+func (c *lateCancelConn) Write(b []byte) (int, error) {
+	cancel := c.cancel
+	if cancel == nil {
+		return c.Conn.Write(b)
+	}
+	c.cancel = nil
+	// Drop the signal of an earlier response.
+	select {
+	case <-c.responded:
+	default:
+	}
+	n, err := c.Conn.Write(b)
+	if err != nil {
+		return n, err
+	}
+	for _, step := range []struct {
+		done <-chan struct{}
+		then func()
+	}{{c.responded, cancel}, {c.timedOut, func() {}}} {
+		select {
+		case <-step.done:
+			step.then()
+		case <-time.After(10 * time.Second):
+			return n, errors.New("lateCancelConn: pgx did not read in the background")
+		}
+	}
+	return n, nil
 }

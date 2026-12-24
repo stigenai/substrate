@@ -61,6 +61,9 @@ func TestDiskUsageSkipsWalkClassesWithoutMountinfo(t *testing.T) {
 	if len(got) != 1 || got[ateattr.DiskClassImageCache] != 7 {
 		t.Fatalf("got %v, want only image_cache", got)
 	}
+	if skipped := diskGaugePoints(t, reader, "atelet.disk.skipped_entries", "{entry}"); len(skipped) != 0 {
+		t.Fatalf("skipped entries = %v, want no points", skipped)
+	}
 }
 
 func TestDiskUsageRunSamplesEveryPeriod(t *testing.T) {

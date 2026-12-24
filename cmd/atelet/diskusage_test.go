@@ -373,8 +373,8 @@ func TestDiskUsageByClass(t *testing.T) {
 		{"u1/local", "u1/local-link", true},
 		{"u1/shared", "u2/shared-link", true},
 		{"u1/external", "", true},
-		{"u1/rootfs-upper/x/sandbox-assets/file", "u1/nested-link", true},
-		{"u1/sandbox-assets-x/file", "u1/prefix-link", true},
+		{"u1/rootfs-upper/x/sandbox-assets/file", "u1/rootfs-upper/x/sandbox-assets/link", true},
+		{"u1/sandbox-assets-x/file", "u1/sandbox-assets-x/link", true},
 		{"u1/sandbox-assets/file", "", false},
 		{"u1/sandbox-assets.staging/file", "", false},
 	} {
@@ -428,6 +428,12 @@ func TestDiskUsageByClass(t *testing.T) {
 		if got[k] != v {
 			t.Fatalf("class %s: got %d, want %d", k, got[k], v)
 		}
+	}
+	gotSkipped := diskGaugePoints(t, reader, "atelet.disk.skipped_entries", "{entry}")
+	actors, actorsOK := gotSkipped[ateattr.DiskClassActors]
+	snapshots, snapshotsOK := gotSkipped[ateattr.DiskClassSnapshots]
+	if len(gotSkipped) != 2 || !actorsOK || !snapshotsOK || actors != 0 || snapshots != 0 {
+		t.Fatalf("skipped entries = %v, want actors=0 and snapshots=0", gotSkipped)
 	}
 }
 

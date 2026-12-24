@@ -17,6 +17,8 @@
 package main
 
 import (
+	"context"
+	"errors"
 	"net"
 	"net/http"
 	"os"
@@ -54,6 +56,51 @@ func TestDirSize(t *testing.T) {
 	// dir, sub, f and l are 4 entries, and f's 1000 bytes pad to 1024
 	if got, err := dirSize(t.Context(), dir); err != nil || got != 4*2048+1024 {
 		t.Errorf("dirSize() = %d, %v, want %d", got, err, 4*2048+1024)
+	}
+}
+
+type dirSizeContext struct {
+	context.Context
+	checks int
+	swap   func()
+}
+
+func (ctx *dirSizeContext) Err() error {
+	ctx.checks++
+	if ctx.checks == 2 {
+		ctx.swap()
+	}
+	return ctx.Context.Err()
+}
+
+func TestDirSizeSwappedDir(t *testing.T) {
+	dir, outside := t.TempDir(), t.TempDir()
+	sub := filepath.Join(dir, "d")
+	if err := os.Mkdir(sub, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	const targetSize = 1 << 20
+	if err := os.WriteFile(filepath.Join(outside, "f"), make([]byte, targetSize), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	ctx := &dirSizeContext{Context: t.Context(), swap: func() {
+		if err := os.Remove(sub); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(outside, sub); err != nil {
+			t.Fatal(err)
+		}
+	}}
+	if got, err := dirSize(ctx, dir); err == nil || got >= targetSize {
+		t.Fatalf("dirSize = %d, %v, want an error and size below %d", got, err, targetSize)
+	}
+}
+
+func TestDirSizeCanceled(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if _, err := dirSize(ctx, t.TempDir()); !errors.Is(err, context.Canceled) {
+		t.Fatalf("dirSize error = %v, want context.Canceled", err)
 	}
 }
 

@@ -1636,9 +1636,12 @@ groups:
       The image_cache class is the sum of the recorded layer sizes. It reads
       low when a layer fails to size, and atelet then logs "Failed to size
       layer". The actors and snapshots classes walk their directory. The walk
-      does not count a file with more than one link: those are links from the
-      sandbox asset and snapshot caches, which ate.filecache.size counts. The
-      walk does not enter a mount point that atelet sees in its mountinfo,
+      skips hard-linked files in the snapshot tree and in the actor's
+      sandbox-assets and sandbox-assets.staging directories.
+      ate.filecache.size counts the cache files. Elsewhere in the actor
+      tree, the walk counts each hard-linked inode once. After the inode set
+      reaches 262144 entries, each link to an inode outside the set counts.
+      The walk does not enter a mount point that atelet sees in its mountinfo,
       such as a CSI volume or a bind mount. A walk can report partial bytes.
       A class that atelet cannot measure has no value until the next sample.
       atelet logs "Failed to measure disk usage" for each affected class.

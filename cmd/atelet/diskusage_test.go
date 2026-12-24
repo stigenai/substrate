@@ -285,6 +285,10 @@ func TestParseMountPoints(t *testing.T) {
 }
 
 func diskPoints(t *testing.T, reader *sdkmetric.ManualReader) map[string]int64 {
+	return diskGaugePoints(t, reader, diskUsageMetric, "By")
+}
+
+func diskGaugePoints(t *testing.T, reader *sdkmetric.ManualReader, name, unit string) map[string]int64 {
 	t.Helper()
 	var rm metricdata.ResourceMetrics
 	if err := reader.Collect(context.Background(), &rm); err != nil {
@@ -293,11 +297,11 @@ func diskPoints(t *testing.T, reader *sdkmetric.ManualReader) map[string]int64 {
 	got := map[string]int64{}
 	for _, sm := range rm.ScopeMetrics {
 		for _, m := range sm.Metrics {
-			if m.Name != diskUsageMetric {
+			if m.Name != name {
 				continue
 			}
-			if m.Unit != "By" {
-				t.Fatalf("unit %q, want By", m.Unit)
+			if m.Unit != unit {
+				t.Fatalf("unit %q, want %q", m.Unit, unit)
 			}
 			g, ok := m.Data.(metricdata.Gauge[int64])
 			if !ok {
@@ -363,6 +367,41 @@ func TestDiskUsageByClass(t *testing.T) {
 		if got[k] != v {
 			t.Fatalf("class %s: got %d, want %d", k, got[k], v)
 		}
+	}
+}
+
+func TestDiskUsagePartialWalk(t *testing.T) {
+	useTempNodeDirs(t)
+	d, reader := newTestDiskUsage(t, func() (int64, error) { return 0, nil })
+	for _, name := range []string{"a", "b"} {
+		dir := filepath.Join(nodepath.ActorsDir, name)
+		writeData(t, filepath.Join(dir, "keep"), 1<<20)
+		root, err := os.OpenRoot(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for range 40 {
+			name := strings.Repeat("n", 120)
+			if err := root.Mkdir(name, 0o755); err != nil {
+				root.Close()
+				t.Fatal(err)
+			}
+			next, err := root.OpenRoot(name)
+			root.Close()
+			if err != nil {
+				t.Fatal(err)
+			}
+			root = next
+		}
+		root.Close()
+	}
+	d.sample(context.Background())
+	if got := diskPoints(t, reader)[ateattr.DiskClassActors]; got < 2<<20 {
+		t.Fatalf("actor bytes = %d, want at least 2 MiB", got)
+	}
+	got := diskGaugePoints(t, reader, "atelet.disk.skipped_entries", "{entry}")
+	if snapshots, ok := got[ateattr.DiskClassSnapshots]; len(got) != 2 || got[ateattr.DiskClassActors] != 2 || !ok || snapshots != 0 {
+		t.Fatalf("skipped entries = %v, want actors=2 and snapshots=0", got)
 	}
 }
 

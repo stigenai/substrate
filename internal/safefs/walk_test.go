@@ -56,6 +56,7 @@ func TestWalk(t *testing.T) {
 		onEntry func(t *testing.T, root, outside, rel string) error
 		want    []string
 		wantErr string
+		present []string
 		// absent lists paths that the walk must not visit.
 		absent []string
 	}{
@@ -228,25 +229,29 @@ func TestWalk(t *testing.T) {
 			name: "path longer than 4096 bytes",
 			setup: func(t *testing.T, root, _ string) {
 				// A path this long cannot be made in one call, so descend by root.
-				r, err := os.OpenRoot(root)
-				if err != nil {
-					t.Fatal(err)
-				}
-				for range 40 {
-					n := strings.Repeat("n", 120)
-					if err := r.Mkdir(n, 0o755); err != nil {
-						t.Fatal(err)
-					}
-					next, err := r.OpenRoot(n)
+				for _, name := range []string{"a", "b"} {
+					mustWrite(t, filepath.Join(root, name, "keep"))
+					r, err := os.OpenRoot(filepath.Join(root, name))
 					if err != nil {
 						t.Fatal(err)
 					}
+					for range 40 {
+						n := strings.Repeat("n", 120)
+						if err := r.Mkdir(n, 0o755); err != nil {
+							t.Fatal(err)
+						}
+						next, err := r.OpenRoot(n)
+						if err != nil {
+							t.Fatal(err)
+						}
+						r.Close()
+						r = next
+					}
 					r.Close()
-					r = next
 				}
-				r.Close()
 			},
-			wantErr: "longer than"},
+			present: []string{"a/keep", "b/keep"},
+			wantErr: "skipped 2 entries, first:"},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -290,6 +295,11 @@ func TestWalk(t *testing.T) {
 				}
 				if p != "" && filepath.Dir(p) == "." && got[0] != "" {
 					t.Errorf("visited %q before the root", p)
+				}
+			}
+			for _, p := range tc.present {
+				if !slices.Contains(got, p) {
+					t.Errorf("did not visit %q", p)
 				}
 			}
 			for _, p := range tc.absent {

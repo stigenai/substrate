@@ -58,6 +58,29 @@ func writeTar(t *testing.T, path string, entries ...tar.Header) {
 	}
 }
 
+func TestRoundTripNonUTF8Dir(t *testing.T) {
+	src := t.TempDir()
+	dst := t.TempDir()
+	archive := filepath.Join(t.TempDir(), "out.tar")
+	name := filepath.Join("\xff", "f")
+	if err := os.Mkdir(filepath.Join(src, "\xff"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(src, name), []byte("data"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := Create(t.Context(), archive, src); err != nil {
+		t.Fatal(err)
+	}
+	if err := Extract(archive, dst); err != nil {
+		t.Fatal(err)
+	}
+	got, err := os.ReadFile(filepath.Join(dst, name))
+	if err != nil || string(got) != "data" {
+		t.Fatalf("read archive entry: got %q, %v", got, err)
+	}
+}
+
 func TestRoundTrip(t *testing.T) {
 	src := t.TempDir()
 	mustWrite := func(rel, content string, mode os.FileMode) string {

@@ -41,6 +41,35 @@ const (
 // stays inside its directory.
 type WalkFunc func(dir *os.Root, name, path string, info fs.FileInfo) error
 
+// SkippedError reports file system errors below the start entry.
+type SkippedError struct {
+	Count int
+	First error
+}
+
+func (e *SkippedError) Error() string {
+	return fmt.Sprintf("skipped %d entries, first: %v", e.Count, e.First)
+}
+
+func (e *SkippedError) Unwrap() error { return e.First }
+
+type walker struct {
+	fn      WalkFunc
+	start   string
+	skipped SkippedError
+}
+
+func (w *walker) record(path string, err error) error {
+	if path == w.start {
+		return err
+	}
+	w.skipped.Count++
+	if w.skipped.First == nil {
+		w.skipped.First = err
+	}
+	return nil
+}
+
 // Walk calls fn for name in dir and for everything below it, parents first,
 // in directory order. It is for trees that a less trusted process can write.
 //
@@ -53,33 +82,38 @@ type WalkFunc func(dir *os.Root, name, path string, info fs.FileInfo) error
 // 4096 bytes is an error. An entry that is gone is skipped.
 //
 // fn can return fs.SkipDir like an fs.WalkDirFunc does. Any other error from
-// fn or from the file system stops the walk and is returned.
+// fn stops the walk. A file system error at the start entry also stops it.
+// For errors below that entry, Walk continues and returns a SkippedError.
 func Walk(dir *os.Root, name string, fn WalkFunc) error {
 	d, err := dir.Open(".")
 	if err != nil {
 		return err
 	}
 	defer d.Close()
-	err = walk(dir, d, name, filepath.Join(dir.Name(), name), fn)
-	if errors.Is(err, fs.SkipDir) {
-		return nil
+	w := walker{fn: fn, start: filepath.Join(dir.Name(), name)}
+	err = w.walk(dir, d, name, w.start)
+	if err != nil && !errors.Is(err, fs.SkipDir) {
+		return err
 	}
-	return err
+	if w.skipped.Count != 0 {
+		return &w.skipped
+	}
+	return nil
 }
 
 // walk visits name in dir. parent is dir opened as a file.
-func walk(dir *os.Root, parent *os.File, name, path string, fn WalkFunc) error {
+func (w *walker) walk(dir *os.Root, parent *os.File, name, path string) error {
 	if len(path) > maxWalkPath {
-		return fmt.Errorf("%s: path is longer than %d bytes", path[:64], maxWalkPath)
+		return w.record(path, fmt.Errorf("%s: path is longer than %d bytes", path[:64], maxWalkPath))
 	}
 	info, err := dir.Lstat(name)
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil
 	}
 	if err != nil {
-		return err
+		return w.record(path, err)
 	}
-	err = fn(dir, name, path, info)
+	err = w.fn(dir, name, path, info)
 	if errors.Is(err, fs.SkipDir) && info.IsDir() {
 		return nil
 	}
@@ -94,13 +128,13 @@ func walk(dir *os.Root, parent *os.File, name, path string, fn WalkFunc) error {
 		case unix.ENOENT, unix.ENOTDIR, unix.ELOOP:
 			return nil
 		}
-		return &fs.PathError{Op: "openat", Path: path, Err: err}
+		return w.record(path, &fs.PathError{Op: "openat", Path: path, Err: err})
 	}
 	f := os.NewFile(uintptr(fd), path)
 	defer f.Close()
 	st, err := f.Stat()
 	if err != nil {
-		return err
+		return w.record(path, err)
 	}
 	// Some kernels, gVisor among them, follow a symlink to a directory
 	// despite O_NOFOLLOW with O_DIRECTORY. Lstat tells a symlink to the
@@ -110,14 +144,14 @@ func walk(dir *os.Root, parent *os.File, name, path string, fn WalkFunc) error {
 		if errors.Is(err, fs.ErrNotExist) {
 			return nil
 		}
-		return err
+		return w.record(path, err)
 	}
 	if !os.SameFile(info, st) || !os.SameFile(st, cur) {
 		return nil
 	}
 	child, err := childRoot(dir, name, f, st)
 	if err != nil {
-		return err
+		return w.record(path, err)
 	}
 	if child == nil {
 		return nil
@@ -126,7 +160,7 @@ func walk(dir *os.Root, parent *os.File, name, path string, fn WalkFunc) error {
 	for {
 		names, err := f.Readdirnames(walkBatch)
 		for _, n := range names {
-			if err := walk(child, f, n, filepath.Join(path, n), fn); err != nil {
+			if err := w.walk(child, f, n, filepath.Join(path, n)); err != nil {
 				// SkipDir from a file skips the rest of its directory.
 				if errors.Is(err, fs.SkipDir) {
 					return nil
@@ -138,7 +172,7 @@ func walk(dir *os.Root, parent *os.File, name, path string, fn WalkFunc) error {
 			return nil
 		}
 		if err != nil {
-			return err
+			return w.record(path, err)
 		}
 	}
 }

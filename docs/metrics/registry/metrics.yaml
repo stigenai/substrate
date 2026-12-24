@@ -1639,15 +1639,36 @@ groups:
       does not count a file with more than one link: those are links from the
       sandbox asset and snapshot caches, which ate.filecache.size counts. The
       walk does not enter a mount point that atelet sees in its mountinfo,
-      such as a CSI volume or a bind mount. A class that atelet cannot
-      measure has no value until the next good sample, and atelet logs
-      "Failed to measure disk usage".
+      such as a CSI volume or a bind mount. A walk can report partial bytes.
+      A class that atelet cannot measure has no value until the next sample.
+      atelet logs "Failed to measure disk usage" for each affected class.
     annotations:
       substrate:
         emitted_by: [atelet]
         golden_signals: [saturation]
         code_anchor: cmd/atelet/diskusage.go
         cuj: The disk of a worker node fills. Which class of atelet state holds the bytes?
+    attributes:
+      - ref: ate.disk.class
+        requirement_level: required
+
+  - id: metric.atelet.disk.skipped_entries
+    type: metric
+    metric_name: atelet.disk.skipped_entries
+    instrument: gauge
+    unit: "{entry}"
+    stability: development
+    brief: The number of entries that atelet could not walk in the last disk usage sample.
+    note: >-
+      This gauge covers the actors and snapshots classes. A positive value
+      identifies a partial walk. A complete walk reports zero. If atelet
+      cannot start a walk, the class has no value.
+    annotations:
+      substrate:
+        emitted_by: [atelet]
+        golden_signals: [saturation]
+        code_anchor: cmd/atelet/diskusage.go
+        cuj: Did atelet miss entries in the disk usage sample?
     attributes:
       - ref: ate.disk.class
         requirement_level: required

@@ -361,6 +361,16 @@ new files have no entry: `aws`, `static-worker` and `layerfs-e2e`.
 - **Remove when:** the stack moves to an upstream tag with pgx v5.12.0 or newer.
   Keep the test.
 
+### golden-tag-test-flake
+
+- **Status:** `merged`
+- **Upstream files:** `cmd/ateapi/internal/functionaltest/actors_test.go`
+- **Reason:** `TestCreateActor_GoldenTagDeleting` can fail when the template
+  lease is still held and `DeleteActorTemplate` returns Aborted. Upstream
+  `main` retries the call (agent-substrate/substrate#4507, commit ca89b3db24),
+  but no upstream release has it yet.
+- **Remove when:** the stack moves to an upstream tag with ca89b3db24.
+
 ## Proto fields and migrations
 
 Upstream v1.1.0 took numbers that the fork used on v1.0.1. The fork now uses:

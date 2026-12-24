@@ -340,9 +340,47 @@ func TestDiskUsageByClass(t *testing.T) {
 	writeData(t, a1, 100*1024)
 	writeData(t, a2, 200*1024)
 	writeData(t, s1, 300*1024)
-	linked := filepath.Join(nodepath.ActorsDir, "u1", "linked")
-	writeData(t, linked, 512*1024)
-	if err := os.Link(linked, filepath.Join(t.TempDir(), "link")); err != nil {
+	actorPaths := []string{nodepath.ActorsDir, filepath.Join(nodepath.ActorsDir, "u1"),
+		filepath.Join(nodepath.ActorsDir, "u1", "sub"), a1, a2}
+	for _, tc := range []struct {
+		path, link string
+		count      bool
+	}{
+		{"u1/local", "u1/local-link", true},
+		{"u1/shared", "u2/shared-link", true},
+		{"u1/external", "", true},
+		{"u1/rootfs-upper/x/sandbox-assets/file", "u1/nested-link", true},
+		{"u1/sandbox-assets-x/file", "u1/prefix-link", true},
+		{"u1/sandbox-assets/file", "", false},
+		{"u1/sandbox-assets.staging/file", "", false},
+	} {
+		path := filepath.Join(nodepath.ActorsDir, tc.path)
+		link := filepath.Join(nodepath.ActorsDir, tc.link)
+		if tc.link == "" {
+			link = filepath.Join(t.TempDir(), "link")
+		}
+		writeData(t, path, 512*1024)
+		if err := os.MkdirAll(filepath.Dir(link), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Link(path, link); err != nil {
+			t.Fatal(err)
+		}
+		if tc.count {
+			actorPaths = append(actorPaths, path)
+		}
+	}
+	single := filepath.Join(nodepath.ActorsDir, "u1", "sandbox-assets", "single")
+	writeData(t, single, 4096)
+	for _, dir := range []string{"u2", "u1/rootfs-upper", "u1/rootfs-upper/x",
+		"u1/rootfs-upper/x/sandbox-assets", "u1/sandbox-assets-x", "u1/sandbox-assets",
+		"u1/sandbox-assets.staging"} {
+		actorPaths = append(actorPaths, filepath.Join(nodepath.ActorsDir, dir))
+	}
+	actorPaths = append(actorPaths, single)
+	snapshotLink := filepath.Join(nodepath.SnapshotsDir, "u1", "linked")
+	writeData(t, snapshotLink, 512*1024)
+	if err := os.Link(snapshotLink, filepath.Join(t.TempDir(), "link")); err != nil {
 		t.Fatal(err)
 	}
 
@@ -352,8 +390,7 @@ func TestDiskUsageByClass(t *testing.T) {
 	d.sample(context.Background())
 	got := diskPoints(t, reader)
 
-	wantActors := sumBlocks(t, nodepath.ActorsDir, filepath.Join(nodepath.ActorsDir, "u1"),
-		filepath.Join(nodepath.ActorsDir, "u1", "sub"), a1, a2)
+	wantActors := sumBlocks(t, actorPaths...)
 	wantSnapshots := sumBlocks(t, nodepath.SnapshotsDir, filepath.Join(nodepath.SnapshotsDir, "u1"), s1)
 	want := map[string]int64{
 		ateattr.DiskClassImageCache: 12345,

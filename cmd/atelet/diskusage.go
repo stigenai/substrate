@@ -50,7 +50,12 @@ type diskUsage struct {
 	cacheSize func() (int64, error)
 	period    time.Duration
 	mountinfo string
-	latest    atomic.Pointer[map[string]int64]
+	latest    atomic.Pointer[diskSample]
+}
+
+type diskSample struct {
+	bytes   map[string]int64
+	skipped map[string]int64
 }
 
 func newDiskUsage(meter metric.Meter, cacheSize func() (int64, error)) (*diskUsage, error) {
@@ -63,33 +68,50 @@ func newDiskUsage(meter metric.Meter, cacheSize func() (int64, error)) (*diskUsa
 	if err != nil {
 		return nil, fmt.Errorf("create %s gauge: %w", diskUsageMetric, err)
 	}
+	skipped, err := meter.Int64ObservableGauge(
+		"atelet.disk.skipped_entries",
+		metric.WithUnit("{entry}"),
+		metric.WithDescription("Entries that atelet could not walk in the last disk usage sample, by class."),
+	)
+	if err != nil {
+		return nil, fmt.Errorf("create skipped disk entries gauge: %w", err)
+	}
 	_, err = meter.RegisterCallback(func(_ context.Context, o metric.Observer) error {
 		sample := d.latest.Load()
 		if sample == nil {
 			return nil
 		}
-		for class, bytes := range *sample {
+		for class, bytes := range sample.bytes {
 			o.ObserveInt64(gauge, bytes, metric.WithAttributes(ateattr.DiskClassKey.String(class)))
 		}
+		for class, count := range sample.skipped {
+			o.ObserveInt64(skipped, count, metric.WithAttributes(ateattr.DiskClassKey.String(class)))
+		}
 		return nil
-	}, gauge)
+	}, gauge, skipped)
 	if err != nil {
 		return nil, fmt.Errorf("register %s callback: %w", diskUsageMetric, err)
 	}
 	return d, nil
 }
 
-// sample measures each class and publishes the result. A class that fails has
-// no value until the next good sample.
+// sample publishes each class that it can measure, including partial walks.
 func (d *diskUsage) sample(ctx context.Context) {
-	result := map[string]int64{}
+	result := diskSample{bytes: map[string]int64{}, skipped: map[string]int64{}}
 	measure := func(class string, fn func() (int64, error)) {
 		n, err := fn()
 		if err != nil {
 			slog.WarnContext(ctx, "Failed to measure disk usage", slog.String("class", class), slog.Any("err", err))
-			return
+			var skipped *safefs.SkippedError
+			if !errors.As(err, &skipped) {
+				return
+			}
+			result.skipped[class] = int64(skipped.Count)
 		}
-		result[class] = n
+		result.bytes[class] = n
+		if class != ateattr.DiskClassImageCache && err == nil {
+			result.skipped[class] = 0
+		}
 	}
 	walk := func(root string) func() (int64, error) {
 		return func() (int64, error) {
@@ -148,8 +170,7 @@ func dirAllocatedBytes(root string, mounts map[string]bool) (int64, error) {
 }
 
 // visitAllocated returns the safefs.Walk callback that adds the allocated
-// bytes of each entry to total. The atelet container has DAC_OVERRIDE, so a
-// permission error stops the walk: skipping it would give a silent low total.
+// bytes of each entry to total.
 func visitAllocated(mounts map[string]bool, total *int64) safefs.WalkFunc {
 	return func(_ *os.Root, _, path string, info fs.FileInfo) error {
 		if mounts[path] {

@@ -303,6 +303,7 @@ new files have no entry: `aws`, `static-worker` and `layerfs-e2e`.
 - **Reason:** kubelet evicted pods for ephemeral-storage, and no metric showed
   which class of state filled `/var/lib/ate`. atelet exports
   `atelet.disk.usage` for the image cache, the actor dirs and the snapshot dirs.
+  `atelet.disk.skipped_entries` identifies partial walks of actor and snapshot dirs.
 - **Remove when:** upstream merges it.
 
 ### router-keep-capacity-error

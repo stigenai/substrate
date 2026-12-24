@@ -165,7 +165,7 @@ func TestDirAllocatedBytes(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			root := filepath.Join(t.TempDir(), "root")
 			counted, mounts := tc.setup(t, root)
-			got, err := dirAllocatedBytes(root, mounts)
+			got, err := dirAllocatedBytes(root, mounts, 0)
 			if tc.wantErr {
 				if err == nil {
 					t.Fatal("want an error")
@@ -185,7 +185,7 @@ func TestDirAllocatedBytes(t *testing.T) {
 func TestDirAllocatedBytesLstatError(t *testing.T) {
 	file := filepath.Join(t.TempDir(), "f")
 	writeData(t, file, 10)
-	if _, err := dirAllocatedBytes(filepath.Join(file, "sub"), nil); err == nil {
+	if _, err := dirAllocatedBytes(filepath.Join(file, "sub"), nil, 0); err == nil {
 		t.Fatal("want an error for a root below a regular file")
 	}
 }
@@ -200,7 +200,7 @@ type fakeInfo struct {
 func (f fakeInfo) IsDir() bool { return f.dir }
 func (f fakeInfo) Sys() any    { return f.st }
 
-func TestCountedBytes(t *testing.T) {
+func TestSnapshotAllocatedBytes(t *testing.T) {
 	tests := []struct {
 		name  string
 		dir   bool
@@ -218,7 +218,11 @@ func TestCountedBytes(t *testing.T) {
 				st.Nlink = 2
 			}
 			info := fakeInfo{dir: tc.dir, st: st}
-			if got := countedBytes(info); got != tc.want {
+			var got int64
+			if err := visitAllocated("/snapshots", nil, &got, 0)(nil, "entry", "/snapshots/entry", info); err != nil {
+				t.Fatal(err)
+			}
+			if got != tc.want {
 				t.Fatalf("got %d, want %d", got, tc.want)
 			}
 		})
@@ -238,7 +242,7 @@ func TestVisitAllocated(t *testing.T) {
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			var total int64
-			err := visitAllocated(map[string]bool{"/m": true}, &total)(nil, "m", tc.path, tc.info)
+			err := visitAllocated("/", map[string]bool{"/m": true}, &total, 0)(nil, "m", tc.path, tc.info)
 			if !errors.Is(err, tc.wantIs) || (tc.wantIs == nil) != (err == nil) {
 				t.Fatalf("got %v, want %v", err, tc.wantIs)
 			}
@@ -246,6 +250,26 @@ func TestVisitAllocated(t *testing.T) {
 				t.Fatalf("total %d, want 0", total)
 			}
 		})
+	}
+}
+
+func TestVisitAllocatedInodeLimit(t *testing.T) {
+	var total int64
+	visit := visitAllocated("/actors", nil, &total, 1)
+	for _, st := range []syscall.Stat_t{
+		{Dev: 1, Ino: 1, Nlink: 2, Blocks: 8},
+		{Dev: 1, Ino: 2, Nlink: 2, Blocks: 8},
+		{Dev: 2, Ino: 1, Nlink: 2, Blocks: 8},
+	} {
+		info := fakeInfo{st: &st}
+		for range 2 {
+			if err := visit(nil, "file", "/actors/u1/file", info); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	if want := int64(5 * 4096); total != want {
+		t.Fatalf("total %d, want %d", total, want)
 	}
 }
 

@@ -305,6 +305,16 @@ new files have no entry: `aws`, `static-worker` and `layerfs-e2e`.
   `atelet.disk.usage` for the image cache, the actor dirs and the snapshot dirs.
 - **Remove when:** upstream merges it.
 
+### microvm-snapshot-walk
+
+- **Status:** `candidate`
+- **Upstream files:** `cmd/ateworker-microvm/snapshotborrow*.go`,
+  `internal/safefs/walksorted*.go` and `internal/tarutil/tarutil*.go`.
+- **Reason:** A large actor directory can exhaust worker memory during a
+  checkpoint. Both checkpoint walks limit directory reads. Tar entries keep
+  their lexical order.
+- **Remove when:** upstream merges it.
+
 ### router-keep-capacity-error
 
 - **Status:** `candidate`

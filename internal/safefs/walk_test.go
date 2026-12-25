@@ -56,6 +56,7 @@ func TestWalk(t *testing.T) {
 		onEntry func(t *testing.T, root, outside, rel string) error
 		want    []string
 		wantErr string
+		present []string
 		// absent lists paths that the walk must not visit.
 		absent []string
 	}{
@@ -228,25 +229,29 @@ func TestWalk(t *testing.T) {
 			name: "path longer than 4096 bytes",
 			setup: func(t *testing.T, root, _ string) {
 				// A path this long cannot be made in one call, so descend by root.
-				r, err := os.OpenRoot(root)
-				if err != nil {
-					t.Fatal(err)
-				}
-				for range 40 {
-					n := strings.Repeat("n", 120)
-					if err := r.Mkdir(n, 0o755); err != nil {
-						t.Fatal(err)
-					}
-					next, err := r.OpenRoot(n)
+				for _, name := range []string{"a", "b"} {
+					mustWrite(t, filepath.Join(root, name, "keep"))
+					r, err := os.OpenRoot(filepath.Join(root, name))
 					if err != nil {
 						t.Fatal(err)
 					}
+					for range 40 {
+						n := strings.Repeat("n", 120)
+						if err := r.Mkdir(n, 0o755); err != nil {
+							t.Fatal(err)
+						}
+						next, err := r.OpenRoot(n)
+						if err != nil {
+							t.Fatal(err)
+						}
+						r.Close()
+						r = next
+					}
 					r.Close()
-					r = next
 				}
-				r.Close()
 			},
-			wantErr: "longer than"},
+			present: []string{"a/keep", "b/keep"},
+			wantErr: "skipped 2 entries, first:"},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -281,6 +286,12 @@ func TestWalk(t *testing.T) {
 			} else if err != nil {
 				t.Fatal(err)
 			}
+			if len(tc.present) != 0 {
+				var skipped *SkippedError
+				if !errors.As(err, &skipped) || skipped.Count != 2 || skipped.First == nil {
+					t.Fatalf("got %v, want two skipped entries", err)
+				}
+			}
 			for i, p := range got {
 				if slices.Contains(got[:i], p) {
 					t.Errorf("visited %q more than once", p)
@@ -290,6 +301,11 @@ func TestWalk(t *testing.T) {
 				}
 				if p != "" && filepath.Dir(p) == "." && got[0] != "" {
 					t.Errorf("visited %q before the root", p)
+				}
+			}
+			for _, p := range tc.present {
+				if !slices.Contains(got, p) {
+					t.Errorf("did not visit %q", p)
 				}
 			}
 			for _, p := range tc.absent {
@@ -317,6 +333,22 @@ func TestWalk(t *testing.T) {
 }
 
 // TestWalkChmodConfined shows fn's chmod through dir does not follow a swap.
+func TestWalkStartError(t *testing.T) {
+	root, err := os.OpenRoot(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
+	err = Walk(root, strings.Repeat("a", maxWalkPath), func(*os.Root, string, string, fs.FileInfo) error {
+		t.Fatal("visited the start entry")
+		return nil
+	})
+	var skipped *SkippedError
+	if err == nil || errors.As(err, &skipped) {
+		t.Fatalf("got %v, want a plain start error", err)
+	}
+}
+
 func TestWalkChmodConfined(t *testing.T) {
 	root, outside := t.TempDir(), t.TempDir()
 	mustWrite(t, filepath.Join(root, "victim", "f"))

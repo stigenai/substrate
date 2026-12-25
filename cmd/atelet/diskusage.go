@@ -42,6 +42,9 @@ const (
 	diskUsageMetric = "atelet.disk.usage"
 	// ponytail: fixed period, no flag. Add a flag if a node needs another period.
 	diskUsagePeriod = 5 * time.Minute
+	// ponytail: count new inodes at each link after the set fills.
+	// Use a disk-backed set if large trees need exact totals.
+	actorInodeLimit = 1 << 18
 )
 
 // diskUsage holds the last sample of the bytes that atelet state occupies
@@ -50,7 +53,12 @@ type diskUsage struct {
 	cacheSize func() (int64, error)
 	period    time.Duration
 	mountinfo string
-	latest    atomic.Pointer[map[string]int64]
+	latest    atomic.Pointer[diskSample]
+}
+
+type diskSample struct {
+	bytes   map[string]int64
+	skipped map[string]int64
 }
 
 func newDiskUsage(meter metric.Meter, cacheSize func() (int64, error)) (*diskUsage, error) {
@@ -63,46 +71,63 @@ func newDiskUsage(meter metric.Meter, cacheSize func() (int64, error)) (*diskUsa
 	if err != nil {
 		return nil, fmt.Errorf("create %s gauge: %w", diskUsageMetric, err)
 	}
+	skipped, err := meter.Int64ObservableGauge(
+		"atelet.disk.skipped_entries",
+		metric.WithUnit("{entry}"),
+		metric.WithDescription("Entries that atelet could not walk in the last disk usage sample, by class."),
+	)
+	if err != nil {
+		return nil, fmt.Errorf("create skipped disk entries gauge: %w", err)
+	}
 	_, err = meter.RegisterCallback(func(_ context.Context, o metric.Observer) error {
 		sample := d.latest.Load()
 		if sample == nil {
 			return nil
 		}
-		for class, bytes := range *sample {
+		for class, bytes := range sample.bytes {
 			o.ObserveInt64(gauge, bytes, metric.WithAttributes(ateattr.DiskClassKey.String(class)))
 		}
+		for class, count := range sample.skipped {
+			o.ObserveInt64(skipped, count, metric.WithAttributes(ateattr.DiskClassKey.String(class)))
+		}
 		return nil
-	}, gauge)
+	}, gauge, skipped)
 	if err != nil {
 		return nil, fmt.Errorf("register %s callback: %w", diskUsageMetric, err)
 	}
 	return d, nil
 }
 
-// sample measures each class and publishes the result. A class that fails has
-// no value until the next good sample.
+// sample publishes each class that it can measure, including partial walks.
 func (d *diskUsage) sample(ctx context.Context) {
-	result := map[string]int64{}
+	result := diskSample{bytes: map[string]int64{}, skipped: map[string]int64{}}
 	measure := func(class string, fn func() (int64, error)) {
 		n, err := fn()
 		if err != nil {
 			slog.WarnContext(ctx, "Failed to measure disk usage", slog.String("class", class), slog.Any("err", err))
-			return
+			var skipped *safefs.SkippedError
+			if !errors.As(err, &skipped) {
+				return
+			}
+			result.skipped[class] = int64(skipped.Count)
 		}
-		result[class] = n
+		result.bytes[class] = n
+		if class != ateattr.DiskClassImageCache && err == nil {
+			result.skipped[class] = 0
+		}
 	}
-	walk := func(root string) func() (int64, error) {
+	walk := func(root string, inodeLimit int) func() (int64, error) {
 		return func() (int64, error) {
 			mounts, err := mountPoints(d.mountinfo, root)
 			if err != nil {
 				return 0, err
 			}
-			return dirAllocatedBytes(root, mounts)
+			return dirAllocatedBytes(root, mounts, inodeLimit)
 		}
 	}
 	measure(ateattr.DiskClassImageCache, d.cacheSize)
-	measure(ateattr.DiskClassActors, walk(nodepath.ActorsDir))
-	measure(ateattr.DiskClassSnapshots, walk(nodepath.SnapshotsDir))
+	measure(ateattr.DiskClassActors, walk(nodepath.ActorsDir, actorInodeLimit))
+	measure(ateattr.DiskClassSnapshots, walk(nodepath.SnapshotsDir, 0))
 	d.latest.Store(&result)
 }
 
@@ -122,11 +147,9 @@ func (d *diskUsage) run(ctx context.Context) {
 }
 
 // dirAllocatedBytes sums the allocated bytes (st_blocks * 512) under root,
-// root included. It does not follow symlinks, does not enter a path in mounts
-// and does not count a file with more than one link: those are links from the
-// sandbox asset and snapshot caches, which ate.filecache.size counts. A
-// missing root counts as 0.
-func dirAllocatedBytes(root string, mounts map[string]bool) (int64, error) {
+// root included. It skips mount points and counts a missing root as zero.
+// A positive inodeLimit enables actor hard-link accounting.
+func dirAllocatedBytes(root string, mounts map[string]bool, inodeLimit int) (int64, error) {
 	fi, err := os.Lstat(root)
 	if errors.Is(err, fs.ErrNotExist) {
 		return 0, nil
@@ -143,14 +166,15 @@ func dirAllocatedBytes(root string, mounts map[string]bool) (int64, error) {
 	}
 	defer parent.Close()
 	var total int64
-	err = safefs.Walk(parent, filepath.Base(root), visitAllocated(mounts, &total))
+	err = safefs.Walk(parent, filepath.Base(root), visitAllocated(root, mounts, &total, inodeLimit))
 	return total, err
 }
 
 // visitAllocated returns the safefs.Walk callback that adds the allocated
-// bytes of each entry to total. The atelet container has DAC_OVERRIDE, so a
-// permission error stops the walk: skipping it would give a silent low total.
-func visitAllocated(mounts map[string]bool, total *int64) safefs.WalkFunc {
+// bytes of each entry to total.
+func visitAllocated(root string, mounts map[string]bool, total *int64, inodeLimit int) safefs.WalkFunc {
+	type inode struct{ dev, ino uint64 }
+	seen := map[inode]struct{}{}
 	return func(_ *os.Root, _, path string, info fs.FileInfo) error {
 		if mounts[path] {
 			// A file mount skips only itself: SkipDir on a file skips its siblings.
@@ -159,18 +183,27 @@ func visitAllocated(mounts map[string]bool, total *int64) safefs.WalkFunc {
 			}
 			return nil
 		}
-		*total += countedBytes(info)
+		if st, ok := info.Sys().(*syscall.Stat_t); ok && !info.IsDir() && st.Nlink > 1 {
+			if inodeLimit == 0 {
+				return nil
+			}
+			relative := strings.TrimPrefix(path, root+"/")
+			_, actorPath, _ := strings.Cut(relative, "/")
+			if strings.HasPrefix(actorPath, "sandbox-assets/") ||
+				strings.HasPrefix(actorPath, "sandbox-assets.staging/") {
+				return nil
+			}
+			key := inode{dev: uint64(st.Dev), ino: st.Ino}
+			if _, ok := seen[key]; ok {
+				return nil
+			}
+			if len(seen) < inodeLimit {
+				seen[key] = struct{}{}
+			}
+		}
+		*total += sparsefile.AllocatedBytes(info)
 		return nil
 	}
-}
-
-// countedBytes returns the allocated bytes of info, or 0 for a file with more
-// than one link.
-func countedBytes(info fs.FileInfo) int64 {
-	if st, ok := info.Sys().(*syscall.Stat_t); ok && !info.IsDir() && st.Nlink > 1 {
-		return 0
-	}
-	return sparsefile.AllocatedBytes(info)
 }
 
 // mountPoints reads the mountinfo file and returns the mount points under root

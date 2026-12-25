@@ -22,8 +22,8 @@ import (
 	"log/slog"
 	"math"
 	"os"
-	"path/filepath"
 
+	"go.ate.dev/substrate/internal/safefs"
 	"go.ate.dev/substrate/internal/snapshotcache"
 	"go.ate.dev/substrate/internal/tarutil"
 )
@@ -83,29 +83,31 @@ func (s *AteWorkerService) archiveDir(ctx context.Context, tarPath, srcDir strin
 // carrying its xattrs. Hardlinks count once per link, which leaves room for
 // the archive's end blocks.
 func dirSize(ctx context.Context, dir string) (int64, error) {
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return 0, err
+	}
+	defer root.Close()
+
 	var size int64
-	err := filepath.WalkDir(dir, func(_ string, d fs.DirEntry, err error) error {
-		if err != nil {
-			return err
-		}
+	err = safefs.WalkSorted(root, func(_ string, info fs.FileInfo) error {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
 		n := int64(2 << 10)
-		if d.Type().IsRegular() {
-			info, err := d.Info()
-			if err != nil {
-				return err
-			}
+		if info.Mode().IsRegular() {
 			n += (info.Size() + 511) &^ 511
 		}
 		// sparse files can claim far more than the disk holds
 		if size > math.MaxInt64-n {
 			size = math.MaxInt64
-			return filepath.SkipAll
+			return fs.SkipAll
 		}
 		size += n
 		return nil
 	})
+	if err == fs.SkipAll {
+		return size, nil
+	}
 	return size, err
 }

@@ -45,6 +45,7 @@ func TestEgressDNSHealth(t *testing.T) {
 		{"two advances", []dnsSample{{0, 1, 0, false}, {1 * s, 1, 1, false}, {60 * s, 1, 2, false}}},
 		{"just below 10s", []dnsSample{{0, 1, 0, false}, {1 * s, 1, 1, false}, {6 * s, 1, 2, false}, {11*s - time.Nanosecond, 1, 3, false}, {11 * s, 1, 4, true}}},
 		{"old failures at the baseline", []dnsSample{{0, 0, 50, false}, {30 * s, 0, 50, false}, {60 * s, 0, 50, false}}},
+		{"first sample is only the baseline", []dnsSample{{0, 0, 5, false}, {1 * s, 0, 6, false}, {12 * s, 0, 7, false}}},
 		{"one burst then idle reads", []dnsSample{{0, 1, 0, false}, {1 * s, 1, 100, false}, {30 * s, 1, 100, false}, {60 * s, 1, 100, false}}},
 		{"idle time alone", []dnsSample{{0, 0, 0, false}, {time.Hour, 0, 0, false}}},
 		{"success clears the streak", []dnsSample{{0, 1, 0, false}, {1 * s, 1, 1, false}, {6 * s, 1, 2, false}, {8 * s, 2, 2, false}, {11 * s, 2, 3, false}, {30 * s, 2, 4, false}, {31 * s, 2, 5, true}}},

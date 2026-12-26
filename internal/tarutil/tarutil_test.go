@@ -97,6 +97,64 @@ func TestCreateOrder(t *testing.T) {
 	}
 }
 
+func TestCreateFilteredHardLinks(t *testing.T) {
+	base := t.TempDir()
+	src := filepath.Join(base, "src")
+	if err := os.Mkdir(src, 0700); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"a", "b", "single"} {
+		if err := os.WriteFile(filepath.Join(src, name), []byte(name), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, pair := range [][2]string{{"a", "c"}, {"a", "e"}, {"b", "d"}, {"b", "../outside"}} {
+		if err := os.Link(filepath.Join(src, pair[0]), filepath.Join(src, pair[1])); err != nil {
+			t.Fatal(err)
+		}
+	}
+	skip := func(name string) bool { return name == "b" }
+	archive := filepath.Join(base, "tree.tar")
+	if err := CreateFiltered(t.Context(), archive, src, skip); err != nil {
+		t.Fatal(err)
+	}
+	f, err := os.Open(archive)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	tr := tar.NewReader(f)
+	for _, want := range [][2]string{{"a", ""}, {"c", "a"}, {"d", ""}, {"e", "a"}, {"single", ""}} {
+		hdr, err := tr.Next()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if hdr.Name != want[0] || hdr.Linkname != want[1] {
+			t.Fatalf("entry = %q -> %q, want %q -> %q", hdr.Name, hdr.Linkname, want[0], want[1])
+		}
+	}
+	if _, err := tr.Next(); err != io.EOF {
+		t.Fatalf("expected end of archive, got %v", err)
+	}
+	dst := t.TempDir()
+	if err := Extract(archive, dst); err != nil {
+		t.Fatal(err)
+	}
+	first, err := os.Stat(filepath.Join(dst, "a"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"c", "d", "e", "single"} {
+		info, err := os.Stat(filepath.Join(dst, name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if os.SameFile(first, info) != (name == "c" || name == "e") {
+			t.Errorf("unexpected inode for %s", name)
+		}
+	}
+}
+
 func TestCreateFailsOnDirSwappedForSibling(t *testing.T) {
 	src := t.TempDir()
 	for _, name := range []string{"a", "d"} {
@@ -722,6 +780,47 @@ func TestExtractReplacesExisting(t *testing.T) {
 	}
 	if string(got) != "new" {
 		t.Errorf("a.txt = %q, want %q", got, "new")
+	}
+}
+
+func TestExtractRepeatedDirectory(t *testing.T) {
+	tarPath := filepath.Join(t.TempDir(), "old.tar")
+	mtime := time.Unix(12345, 0)
+	uid, gid := os.Getuid(), os.Getgid()
+	writeTar(t, tarPath,
+		tar.Header{Name: "./", Typeflag: tar.TypeDir, Mode: 0750, Uid: uid, Gid: gid, ModTime: mtime},
+		tar.Header{Name: "parent", Typeflag: tar.TypeDir, Mode: 0700, Uid: uid, Gid: gid},
+		tar.Header{Name: "sibling", Typeflag: tar.TypeDir, Mode: 0700, Uid: uid, Gid: gid},
+		tar.Header{Name: "parent", Typeflag: tar.TypeDir, Mode: 01500, Uid: uid, Gid: gid, ModTime: mtime},
+		tar.Header{Name: "parent/late", Typeflag: tar.TypeDir, Mode: 0700, Uid: uid, Gid: gid},
+	)
+	dst := t.TempDir()
+	if err := Extract(tarPath, dst); err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []struct {
+		name string
+		mode os.FileMode
+		time time.Time
+	}{
+		{".", 0750, mtime},
+		{"parent", 0500 | os.ModeSticky, mtime},
+		{"parent/late", 0700, time.Time{}},
+		{"sibling", 0700, time.Time{}},
+	} {
+		info, err := os.Stat(filepath.Join(dst, want.name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if info.Mode() != os.ModeDir|want.mode {
+			t.Errorf("%s mode = %v, want %v", want.name, info.Mode(), os.ModeDir|want.mode)
+		}
+		if !want.time.IsZero() && !info.ModTime().Equal(want.time) {
+			t.Errorf("%s mtime = %v, want %v", want.name, info.ModTime(), want.time)
+		}
+	}
+	if err := os.Chmod(filepath.Join(dst, "parent"), 0700); err != nil {
+		t.Fatal(err)
 	}
 }
 

@@ -184,15 +184,14 @@ func TestPoolConfigBeforeConnectGuards(t *testing.T) {
 	writeServerCA(t, rootPath, filepath.Join(dir, "server.pem"), filepath.Join(dir, "server-key.pem"), 200)
 	allowCopy := allowCfg.ConnConfig.Copy()
 	origFallbackTLS := allowCopy.Fallbacks[0].TLSConfig
-	origFallbackTLS.ClientCAs = origFallbackTLS.RootCAs
 	if err := allowCfg.BeforeConnect(t.Context(), allowCopy); err != nil {
 		t.Fatalf("BeforeConnect(allow): %v", err)
 	}
 	if allowCopy.Fallbacks[0].TLSConfig != origFallbackTLS || !allowCopy.Fallbacks[0].TLSConfig.RootCAs.Equal(rootPool(t, rootPath)) {
 		t.Fatal("BeforeConnect(allow) did not refresh fallback RootCAs in place")
 	}
-	if origFallbackTLS.ClientCAs != nil {
-		t.Fatal("BeforeConnect(allow) retained the old fallback ClientCAs")
+	if !origFallbackTLS.ClientCAs.Equal(rootPool(t, rootPath)) {
+		t.Fatal("BeforeConnect(allow) did not refresh fallback ClientCAs in place")
 	}
 	allowCopy.Fallbacks[0].TLSConfig = nil
 	if err := allowCfg.BeforeConnect(t.Context(), allowCopy); err == nil || err.Error() != "re-reading PostgreSQL TLS material: TLS configuration changed" {

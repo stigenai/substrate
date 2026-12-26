@@ -229,8 +229,8 @@ func normalizeAndValidateSnapshotCapabilities(ctx context.Context, gates *previe
 }
 
 // applyLatestDurable marks the reported durable snapshot COMPLETED, and records
-// its fidelity. Its uuid and upload URI must match the recorded ones, and its
-// fidelity must be set. The snapshot keeps its locality, so an Actor with a
+// its fidelity, unless the snapshot records VOLUMES. Its uuid and upload URI
+// must match the recorded ones, and its fidelity must be set. The snapshot keeps its locality, so an Actor with a
 // node-local snapshot stays on its node.
 //
 // A late report changes nothing and is logged at Info. A report is late when
@@ -285,7 +285,10 @@ func applyLatestDurable(ctx context.Context, status *ateapi.ActorStatus, reporte
 			slog.String("uuid", reported.GetUuid()))
 		return nil
 	}
-	snap.Fidelity = reported.GetFidelity()
+	// A suspend records VOLUMES to keep the root file system out of a resume.
+	if snap.GetFidelity() != ateapi.SnapshotFidelity_SNAPSHOT_FIDELITY_VOLUMES {
+		snap.Fidelity = reported.GetFidelity()
+	}
 	snap.DurableSnapshot.State = ateapi.SnapshotStorageState_SNAPSHOT_STORAGE_STATE_COMPLETED
 	return nil
 }

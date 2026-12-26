@@ -357,6 +357,28 @@ func TestSupervisorTemplateRemadeUnderOrdinaryActor(t *testing.T) {
 	}
 }
 
+func TestSuspendFidelityExemptions(t *testing.T) {
+	invalid := supervisorbootstraptest.Template()
+	invalid.SnapshotConfig.PreferredFidelity = ateapi.SnapshotFidelity_SNAPSHOT_FIDELITY_MEMORY
+	golden := supervisorbootstraptest.Template()
+	golden.SnapshotConfig.PreferredFidelity = ateapi.SnapshotFidelity_SNAPSHOT_FIDELITY_ROOTFS
+	for name, tc := range map[string]struct {
+		actorName string
+		tmpl      *ateapi.ActorTemplate
+		want      ateapi.SnapshotFidelity
+	}{
+		"golden actor":     {actorName: golden.GetMetadata().GetUid(), tmpl: golden, want: ateapi.SnapshotFidelity_SNAPSHOT_FIDELITY_ROOTFS},
+		"invalid template": {actorName: "ordinary", tmpl: invalid, want: ateapi.SnapshotFidelity_SNAPSHOT_FIDELITY_VOLUMES},
+	} {
+		t.Run(name, func(t *testing.T) {
+			actor := &ateapi.Actor{Metadata: &ateapi.ResourceMetadata{Atespace: tc.tmpl.GetMetadata().GetAtespace(), Name: tc.actorName}}
+			if got := suspendFidelity(tc.tmpl, actor); got != tc.want {
+				t.Fatalf("suspendFidelity() = %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
+
 func TestValidateSupervisorRestore(t *testing.T) {
 	template := supervisorbootstraptest.Template()
 	snapshot := func(fidelity ateapi.SnapshotFidelity, templateUID string) *ateapi.Snapshot {

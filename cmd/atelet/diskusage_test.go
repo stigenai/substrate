@@ -462,13 +462,18 @@ func TestDiskUsagePartialWalk(t *testing.T) {
 		}
 		root.Close()
 	}
+	// Actor c is deeper than the safefs.Walk limit, with short names.
+	deep := filepath.Join(nodepath.ActorsDir, "c")
+	writeData(t, filepath.Join(deep, "keep"), 1<<20)
+	writeData(t, filepath.Join(deep, strings.Repeat("d/", 300), "f"), 8<<20)
 	d.sample(context.Background())
-	if got := diskPoints(t, reader)[ateattr.DiskClassActors]; got < 2<<20 {
-		t.Fatalf("actor bytes = %d, want at least 2 MiB", got)
+	// The file below the limit is not counted. The margin is for directory blocks.
+	if got := diskPoints(t, reader)[ateattr.DiskClassActors]; got < 3<<20 || got >= 8<<20 {
+		t.Fatalf("actor bytes = %d, want at least 3 MiB and less than 8 MiB", got)
 	}
 	got := diskGaugePoints(t, reader, "atelet.disk.skipped_entries", "{entry}")
-	if snapshots, ok := got[ateattr.DiskClassSnapshots]; len(got) != 2 || got[ateattr.DiskClassActors] != 2 || !ok || snapshots != 0 {
-		t.Fatalf("skipped entries = %v, want actors=2 and snapshots=0", got)
+	if snapshots, ok := got[ateattr.DiskClassSnapshots]; len(got) != 2 || got[ateattr.DiskClassActors] != 3 || !ok || snapshots != 0 {
+		t.Fatalf("skipped entries = %v, want actors=3 and snapshots=0", got)
 	}
 }
 

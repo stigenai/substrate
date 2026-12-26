@@ -788,7 +788,7 @@ func TestDirectoryMetaRetainsOnlyRestorableXattrs(t *testing.T) {
 	meta := directoryMeta(&tar.Header{PAXRecords: map[string]string{
 		kept:                               "y",
 		"SCHILY.xattr.security.capability": "discard",
-		"comment":                          "discard",
+		"user.overlay.opaque":              "discard",
 	}})
 	if len(meta.pax) != 1 || meta.pax[kept] != "y" {
 		t.Fatalf("retained PAX records = %v, want only %s=y", meta.pax, kept)

@@ -126,7 +126,7 @@ func TestEgressDNSStats(t *testing.T) {
 			h := NewDNSHealth(admin.Listener.Addr().String(), http.DefaultTransport, time.Now)
 			// /readyz gives its checks 500ms.
 			if got := h.client.Timeout; got <= 0 || got >= 500*time.Millisecond {
-				t.Errorf("read timeout = %v, want below 500ms", got)
+				t.Fatalf("read timeout = %v, want below 500ms", got)
 			}
 			if err := h.Check(t.Context()); err != nil {
 				t.Errorf("Check() = %v, want nil: a read proves no DNS failure", err)

@@ -15,6 +15,7 @@
 package router
 
 import (
+	"context"
 	"io"
 	"net"
 	"net/http"
@@ -28,6 +29,7 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	"sigs.k8s.io/yaml"
 
+	"go.ate.dev/substrate/internal/preview"
 	"go.ate.dev/substrate/internal/serverboot"
 )
 
@@ -104,6 +106,53 @@ func TestEgressDNSReadiness(t *testing.T) {
 				t.Errorf("read the Envoy stats = %v, want %v", got, tc.checked)
 			}
 		})
+	}
+}
+
+// Run must register the check: a /readyz request then reads the Envoy stats.
+func TestEgressDNSCheckRegisteredByRun(t *testing.T) {
+	var reads atomic.Int32
+	admin := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet && r.URL.Query().Has("filter") && strings.Contains(r.URL.RawQuery, "egress_dns_probe") {
+			reads.Add(1)
+		}
+	}))
+	defer admin.Close()
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	health := l.Addr().String()
+	_ = l.Close()
+	caPath, clientCertPath := writeTestTLSMaterial(t)
+
+	srv, err := NewRouterServer(routerConfig{
+		Gates:          preview.NewForTest(t),
+		Mode:           ModeEgress,
+		EnvoyAdminAddr: admin.Listener.Addr().String(),
+		HealthAddr:     health,
+		MetricsAddr:    "127.0.0.1:0",
+		ExtprocAddr:    "127.0.0.1",
+		Auth:           authConfig{AteapiCAFile: caPath, AteapiClientCertPath: clientCertPath},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	done := make(chan error, 1)
+	go func() { done <- srv.Run(ctx) }()
+	defer func() {
+		cancel()
+		<-done
+	}()
+
+	for deadline := time.Now().Add(10 * time.Second); reads.Load() == 0; time.Sleep(10 * time.Millisecond) {
+		if res, err := http.Get("http://" + health + "/readyz"); err == nil {
+			_ = res.Body.Close()
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("/readyz does not read the Envoy DNS probe stats")
+		}
 	}
 }
 

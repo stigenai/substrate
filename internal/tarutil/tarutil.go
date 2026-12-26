@@ -244,7 +244,11 @@ func writeTree(ctx context.Context, tw *tar.Writer, srcDir string, skip SkipFunc
 
 	// Maps an already-archived multi-link inode to the name it was archived
 	// under, so later links become tar hardlink entries instead of copies.
-	linked := map[inodeKey]string{}
+	type linkSet struct {
+		name      string
+		remaining uint64
+	}
+	linked := map[inodeKey]linkSet{}
 
 	return safefs.WalkSorted(root, func(rel string, info fs.FileInfo) error {
 		if rel == "." && !includeRoot {
@@ -314,13 +318,19 @@ func writeTree(ctx context.Context, tw *tar.Writer, srcDir string, skip SkipFunc
 			// A second link to an already-archived inode: record the link and
 			// skip the contents.
 			if key, ok := inodeOf(info); ok && info.Sys() != nil && nlinkOf(info) > 1 {
-				if target, seen := linked[key]; seen {
+				if links, seen := linked[key]; seen {
+					links.remaining--
+					if links.remaining == 0 {
+						delete(linked, key)
+					} else {
+						linked[key] = links
+					}
 					hdr.Typeflag = tar.TypeLink
-					hdr.Linkname = target
+					hdr.Linkname = links.name
 					hdr.Size = 0
 					return tw.WriteHeader(hdr)
 				}
-				linked[key] = hdr.Name
+				linked[key] = linkSet{name: hdr.Name, remaining: nlinkOf(info) - 1}
 			}
 			in, err := openRegular(root, rel)
 			if err != nil {

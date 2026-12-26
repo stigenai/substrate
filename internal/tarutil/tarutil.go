@@ -49,6 +49,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"time"
 
 	"go.ate.dev/substrate/internal/safefs"
 	"golang.org/x/sys/unix"
@@ -243,7 +244,11 @@ func writeTree(ctx context.Context, tw *tar.Writer, srcDir string, skip SkipFunc
 
 	// Maps an already-archived multi-link inode to the name it was archived
 	// under, so later links become tar hardlink entries instead of copies.
-	linked := map[inodeKey]string{}
+	type linkSet struct {
+		name      string
+		remaining uint64
+	}
+	linked := map[inodeKey]linkSet{}
 
 	return safefs.WalkSorted(root, func(rel string, info fs.FileInfo) error {
 		if rel == "." && !includeRoot {
@@ -313,13 +318,19 @@ func writeTree(ctx context.Context, tw *tar.Writer, srcDir string, skip SkipFunc
 			// A second link to an already-archived inode: record the link and
 			// skip the contents.
 			if key, ok := inodeOf(info); ok && info.Sys() != nil && nlinkOf(info) > 1 {
-				if target, seen := linked[key]; seen {
+				if links, seen := linked[key]; seen {
+					links.remaining--
+					if links.remaining == 0 {
+						delete(linked, key)
+					} else {
+						linked[key] = links
+					}
 					hdr.Typeflag = tar.TypeLink
-					hdr.Linkname = target
+					hdr.Linkname = links.name
 					hdr.Size = 0
 					return tw.WriteHeader(hdr)
 				}
-				linked[key] = hdr.Name
+				linked[key] = linkSet{name: hdr.Name, remaining: nlinkOf(info) - 1}
 			}
 			in, err := openRegular(root, rel)
 			if err != nil {
@@ -398,7 +409,7 @@ func Extract(tarPath, dstDir string) error {
 	// Directories are created owner-writable so their children can be written
 	// even when the archive marks them read-only; the recorded modes and times
 	// are applied after every child exists (see restoreDirMeta).
-	dirs := map[string]*tar.Header{}
+	dirs := map[string]*dirMeta{}
 
 	// Buffered like the writer: most of an archive is 512-byte headers, each
 	// of which would otherwise be a read(2) of its own.
@@ -424,7 +435,7 @@ func Extract(tarPath, dstDir string) error {
 		if skip {
 			// A "./" entry (see CreateWithRoot) carries dstDir's own metadata.
 			if hdr.Name != "" && hdr.Typeflag == tar.TypeDir {
-				dirs["."] = hdr
+				dirs["."] = directoryMeta(hdr)
 			}
 			continue
 		}
@@ -436,7 +447,7 @@ func Extract(tarPath, dstDir string) error {
 }
 
 // extractEntry materializes one archive entry under root.
-func extractEntry(root *os.Root, tr *tar.Reader, hdr *tar.Header, name string, dirs map[string]*tar.Header) error {
+func extractEntry(root *os.Root, tr *tar.Reader, hdr *tar.Header, name string, dirs map[string]*dirMeta) error {
 	mode := hdr.FileInfo().Mode().Perm()
 
 	switch hdr.Typeflag {
@@ -444,7 +455,7 @@ func extractEntry(root *os.Root, tr *tar.Reader, hdr *tar.Header, name string, d
 		if err := root.Mkdir(name, mode|0o700); err != nil && !errors.Is(err, os.ErrExist) {
 			return fmt.Errorf("creating directory %q: %w", name, err)
 		}
-		dirs[name] = hdr
+		dirs[name] = directoryMeta(hdr)
 		return nil
 
 	case tar.TypeReg:
@@ -541,11 +552,30 @@ func replaceExisting(root *os.Root, name string) error {
 	return nil
 }
 
-// restoreDirMeta applies the archived modes, ownership, and times to extracted
-// directories, deepest first: a directory's path is always longer than its
-// parent's, so length-descending order restores children before the parent's
-// mode can make them unreachable. The root ("."), if archived, goes last.
-func restoreDirMeta(root *os.Root, dirs map[string]*tar.Header) error {
+type dirMeta struct {
+	mode     int64
+	uid, gid int
+	modTime  time.Time
+	pax      map[string]string
+}
+
+func directoryMeta(hdr *tar.Header) *dirMeta {
+	meta := &dirMeta{mode: hdr.Mode, uid: hdr.Uid, gid: hdr.Gid, modTime: hdr.ModTime}
+	for key, value := range hdr.PAXRecords {
+		if _, ok := retainedXattr(key); ok {
+			if meta.pax == nil {
+				meta.pax = map[string]string{}
+			}
+			meta.pax[key] = value
+		}
+	}
+	return meta
+}
+
+// restoreDirMeta restores archived metadata in order of path length, longest first.
+// This order lets it restore children before the parent mode can block access.
+// The root ("."), if archived, goes last.
+func restoreDirMeta(root *os.Root, dirs map[string]*dirMeta) error {
 	names := make([]string, 0, len(dirs))
 	for name := range dirs {
 		names = append(names, name)
@@ -557,7 +587,9 @@ func restoreDirMeta(root *os.Root, dirs map[string]*tar.Header) error {
 		return len(names[i]) > len(names[j])
 	})
 	for _, name := range names {
-		if err := restoreMeta(root, name, dirs[name]); err != nil {
+		meta := dirs[name]
+		hdr := tar.Header{Typeflag: tar.TypeDir, Mode: meta.mode, Uid: meta.uid, Gid: meta.gid, ModTime: meta.modTime, PAXRecords: meta.pax}
+		if err := restoreMeta(root, name, &hdr); err != nil {
 			return err
 		}
 	}
@@ -600,8 +632,8 @@ func restoreMeta(root *os.Root, name string, hdr *tar.Header) error {
 func restoreOverlayXattrs(root *os.Root, name string, hdr *tar.Header) error {
 	var attrs map[string]string
 	for k, v := range hdr.PAXRecords {
-		attr, ok := strings.CutPrefix(k, "SCHILY.xattr.")
-		if !ok || !keepXattr(attr) {
+		attr, ok := retainedXattr(k)
+		if !ok {
 			continue
 		}
 		if attrs == nil {
@@ -628,6 +660,11 @@ func restoreOverlayXattrs(root *os.Root, name string, hdr *tar.Header) error {
 		}
 	}
 	return nil
+}
+
+func retainedXattr(key string) (string, bool) {
+	attr, ok := strings.CutPrefix(key, "SCHILY.xattr.")
+	return attr, ok && keepXattr(attr)
 }
 
 // overlayXattrs are the trusted.overlay.* attributes the round trip keeps: the

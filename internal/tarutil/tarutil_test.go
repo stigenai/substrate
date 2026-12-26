@@ -97,6 +97,52 @@ func TestCreateOrder(t *testing.T) {
 	}
 }
 
+func TestCreateFilteredReleasesCompletedHardLinks(t *testing.T) {
+	src := t.TempDir()
+	archive := filepath.Join(t.TempDir(), "links.tar")
+	first := filepath.Join(src, "a")
+	if err := os.WriteFile(first, []byte("x"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"b", "c"} {
+		if err := os.Link(first, filepath.Join(src, name)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Mkdir(filepath.Join(src, "d"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	// Add an alias after the walk visits all three original names.
+	if err := CreateFiltered(t.Context(), archive, src, func(name string) bool {
+		if name == "d" {
+			if err := os.Link(first, filepath.Join(src, "d", "e")); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return false
+	}); err != nil {
+		t.Fatal(err)
+	}
+	file, err := os.Open(archive)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer file.Close()
+	reader := tar.NewReader(file)
+	for {
+		header, err := reader.Next()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if header.Name == "d/e" {
+			if header.Typeflag != tar.TypeReg {
+				t.Fatalf("d/e type = %c, want regular file", header.Typeflag)
+			}
+			return
+		}
+	}
+}
+
 func TestCreateFilteredHardLinks(t *testing.T) {
 	base := t.TempDir()
 	src := filepath.Join(base, "src")

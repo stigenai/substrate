@@ -987,6 +987,25 @@ data:
                   "@type": type.googleapis.com/envoy.extensions.filters.http.router.v3.Router
 
       clusters:
+      # No route leads here. Envoy resolves this name on a timer, with the
+      # pod's search domains, and ext-proc is not ready while that keeps
+      # failing (egress.DNSHealth). It does not show that every external name
+      # resolves.
+      # STRICT_DNS counts an empty answer as a success.
+      - name: egress_dns_probe
+        connect_timeout: 1s
+        type: LOGICAL_DNS
+        dns_lookup_family: AUTO
+        dns_refresh_rate: 5s
+        dns_failure_refresh_rate: { base_interval: 5s, max_interval: 5s }
+        respect_dns_ttl: false
+        load_assignment:
+          cluster_name: egress_dns_probe
+          endpoints:
+          - lb_endpoints:
+            - endpoint:
+                address:
+                  socket_address: { address: kubernetes.default.svc, port_value: 443 }
       - name: envoy_admin
         connect_timeout: 0.25s
         type: STATIC

@@ -386,10 +386,13 @@ new files have no entry: `aws`, `static-worker` and `layerfs-e2e`.
 
 - **Status:** `candidate`
 - **Upstream files:** `manifests/ate-install/atenet-egress.yaml`,
+  `cmd/atenet/internal/router/{router.go,README.md}`,
   `cmd/ate-setup/internal/steps/{deploy,overlay}_test.go` and
   `hack/verify-egress-demo.sh`.
 - **Reason:** one egress gateway pod stops all actor egress during a rollout
-  or a node drain. The gateway runs two pods with a PodDisruptionBudget.
+  or a node drain. The gateway runs two pods with a PodDisruptionBudget. A pod
+  that cannot resolve names stayed ready. ext-proc is now not ready while the
+  Envoy DNS probe cluster keeps failing.
 - **Remove when:** upstream merges it.
 
 ## Proto fields and migrations

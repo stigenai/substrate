@@ -552,10 +552,6 @@ func replaceExisting(root *os.Root, name string) error {
 	return nil
 }
 
-// restoreDirMeta applies the archived modes, ownership, and times to extracted
-// directories, deepest first: a directory's path is always longer than its
-// parent's, so length-descending order restores children before the parent's
-// mode can make them unreachable. The root ("."), if archived, goes last.
 type dirMeta struct {
 	mode     int64
 	uid, gid int
@@ -576,6 +572,9 @@ func directoryMeta(hdr *tar.Header) *dirMeta {
 	return meta
 }
 
+// restoreDirMeta restores archived metadata in order of path length, longest first.
+// This order lets it restore children before the parent mode can block access.
+// The root ("."), if archived, goes last.
 func restoreDirMeta(root *os.Root, dirs map[string]*dirMeta) error {
 	names := make([]string, 0, len(dirs))
 	for name := range dirs {

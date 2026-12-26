@@ -17,9 +17,123 @@ package tarutil
 import (
 	"archive/tar"
 	"fmt"
+	"os"
+	"path/filepath"
 	"runtime"
 	"testing"
 )
+
+func BenchmarkArchiveHeap(b *testing.B) {
+	b.Run("dirs", func(b *testing.B) {
+		for b.Loop() {
+			b.StopTimer()
+			dst := b.TempDir()
+			reader, writer, err := os.Pipe()
+			if err != nil {
+				b.Fatal(err)
+			}
+			defer reader.Close()
+			defer writer.Close()
+			before := archiveHeap()
+			b.StartTimer()
+			done := make(chan error, 1)
+			go func() {
+				done <- Extract(fmt.Sprintf("/proc/self/fd/%d", reader.Fd()), dst)
+				reader.Close()
+			}()
+			tw := tar.NewWriter(writer)
+			for shard := range 1000 {
+				parent := fmt.Sprintf("%04d", shard)
+				if err := tw.WriteHeader(&tar.Header{Name: parent, Mode: 0700, Typeflag: tar.TypeDir}); err != nil {
+					b.Fatal(err)
+				}
+				for entry := range 1000 {
+					name := fmt.Sprintf("%s/%04d", parent, entry)
+					if err := tw.WriteHeader(&tar.Header{Name: name, Mode: 0700, Typeflag: tar.TypeDir}); err != nil {
+						b.Fatal(err)
+					}
+				}
+			}
+			if err := tw.WriteHeader(&tar.Header{Name: "sentinel", Mode: 0600, Typeflag: tar.TypeReg}); err != nil {
+				b.Fatal(err)
+			}
+			for {
+				_, err := os.Stat(filepath.Join(dst, "sentinel"))
+				if err == nil {
+					break
+				}
+				if !os.IsNotExist(err) {
+					b.Fatal(err)
+				}
+				select {
+				case err := <-done:
+					b.Fatalf("Extract returned before the sample: %v", err)
+				default:
+					runtime.Gosched()
+				}
+			}
+			b.ReportMetric(float64(archiveHeap()-before), "live-B/op")
+			b.ReportMetric(1000, "shards")
+			if err := tw.Close(); err != nil {
+				b.Fatal(err)
+			}
+			if err := writer.Close(); err != nil {
+				b.Fatal(err)
+			}
+			if err := <-done; err != nil {
+				b.Fatal(err)
+			}
+		}
+	})
+	b.Run("links", func(b *testing.B) {
+		for b.Loop() {
+			b.StopTimer()
+			src, out := b.TempDir(), b.TempDir()
+			for shard := range 1000 {
+				parent := filepath.Join(src, fmt.Sprintf("%04d", shard))
+				if err := os.Mkdir(parent, 0700); err != nil {
+					b.Fatal(err)
+				}
+				for entry := range 1000 {
+					first := filepath.Join(parent, fmt.Sprintf("%04da", entry))
+					if err := os.WriteFile(first, nil, 0600); err != nil {
+						b.Fatal(err)
+					}
+					if err := os.Link(first, filepath.Join(parent, fmt.Sprintf("%04db", entry))); err != nil {
+						b.Fatal(err)
+					}
+				}
+			}
+			if err := os.WriteFile(filepath.Join(src, "sentinel"), nil, 0600); err != nil {
+				b.Fatal(err)
+			}
+			before := archiveHeap()
+			var sample int64
+			b.StartTimer()
+			err := CreateFiltered(b.Context(), filepath.Join(out, "tree.tar"), src, func(name string) bool {
+				if name == "sentinel" {
+					sample = archiveHeap()
+				}
+				return false
+			})
+			if err != nil {
+				b.Fatal(err)
+			}
+			if sample == 0 {
+				b.Fatal("Create did not reach the sentinel")
+			}
+			b.ReportMetric(float64(sample-before), "live-B/op")
+			b.ReportMetric(1000, "shards")
+		}
+	})
+}
+
+func archiveHeap() int64 {
+	runtime.GC()
+	var stats runtime.MemStats
+	runtime.ReadMemStats(&stats)
+	return int64(stats.HeapAlloc)
+}
 
 func BenchmarkEntryMaps(b *testing.B) {
 	for _, kind := range []string{"links", "dirs"} {

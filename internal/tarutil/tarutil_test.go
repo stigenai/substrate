@@ -21,9 +21,11 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"io"
 	"net"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 	"testing"
@@ -55,6 +57,94 @@ func writeTar(t *testing.T, path string, entries ...tar.Header) {
 	}
 	if err := tw.Close(); err != nil {
 		t.Fatalf("closing tar: %v", err)
+	}
+}
+
+func TestCreateOrder(t *testing.T) {
+	src := t.TempDir()
+	for _, name := range []string{"a.d/x", "a-b", "a/b"} {
+		p := filepath.Join(src, name)
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, nil, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	archive := filepath.Join(t.TempDir(), "out.tar")
+	if err := Create(t.Context(), archive, src); err != nil {
+		t.Fatal(err)
+	}
+	f, err := os.Open(archive)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	tr := tar.NewReader(f)
+	var got []string
+	for {
+		hdr, err := tr.Next()
+		if errors.Is(err, io.EOF) {
+			break
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		got = append(got, hdr.Name)
+	}
+	if want := []string{"a/", "a/b", "a-b", "a.d/", "a.d/x"}; !slices.Equal(got, want) {
+		t.Fatalf("archive entries = %q, want %q", got, want)
+	}
+}
+
+func TestCreateFailsOnDirSwappedForSibling(t *testing.T) {
+	src := t.TempDir()
+	for _, name := range []string{"a", "d"} {
+		if err := os.Mkdir(filepath.Join(src, name), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(src, "a/f"), nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	archive := filepath.Join(t.TempDir(), "out.tar")
+	err := CreateFiltered(t.Context(), archive, src, func(rel string) bool {
+		if rel == "d" {
+			p := filepath.Join(src, rel)
+			if err := os.Remove(p); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Symlink("a", p); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return false
+	})
+	if err == nil {
+		t.Fatal("CreateFiltered succeeded after a directory swap")
+	}
+}
+
+func TestRoundTripNonUTF8Dir(t *testing.T) {
+	src := t.TempDir()
+	dst := t.TempDir()
+	archive := filepath.Join(t.TempDir(), "out.tar")
+	name := filepath.Join("\xff", "f")
+	if err := os.Mkdir(filepath.Join(src, "\xff"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(src, name), []byte("data"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := Create(t.Context(), archive, src); err != nil {
+		t.Fatal(err)
+	}
+	if err := Extract(archive, dst); err != nil {
+		t.Fatal(err)
+	}
+	got, err := os.ReadFile(filepath.Join(dst, name))
+	if err != nil || string(got) != "data" {
+		t.Fatalf("read archive entry: got %q, %v", got, err)
 	}
 }
 

@@ -50,6 +50,7 @@ import (
 	"strings"
 	"sync"
 
+	"go.ate.dev/substrate/internal/safefs"
 	"golang.org/x/sys/unix"
 )
 
@@ -231,8 +232,8 @@ func create(ctx context.Context, tarPath, srcDir string, skip SkipFunc, includeR
 // order keeps archives of identical trees byte-comparable, which makes
 // snapshot diffs meaningful.
 //
-// Every read goes through an os.Root rooted at srcDir, so an entry swapped for
-// a symlink mid-walk cannot make the archive capture a file outside srcDir.
+// Every read goes through an os.Root at srcDir, which confines reads to srcDir.
+// The walk returns an error if a directory has a different inode at open.
 func writeTree(ctx context.Context, tw *tar.Writer, srcDir string, skip SkipFunc, includeRoot bool) error {
 	root, err := os.OpenRoot(srcDir)
 	if err != nil {
@@ -244,26 +245,17 @@ func writeTree(ctx context.Context, tw *tar.Writer, srcDir string, skip SkipFunc
 	// under, so later links become tar hardlink entries instead of copies.
 	linked := map[inodeKey]string{}
 
-	return fs.WalkDir(root.FS(), ".", func(rel string, d fs.DirEntry, err error) error {
-		if err != nil {
-			return err
-		}
+	return safefs.WalkSorted(root, func(rel string, info fs.FileInfo) error {
 		if rel == "." && !includeRoot {
 			return nil
 		}
 		if rel != "." && skip != nil && skip(rel) {
-			if d.IsDir() {
-				return filepath.SkipDir
+			if info.IsDir() {
+				return fs.SkipDir
 			}
 			return nil
 		}
 		path := filepath.Join(srcDir, rel)
-
-		// Not d.Info(): that re-stats by full path, outside the root.
-		info, err := root.Lstat(rel)
-		if err != nil {
-			return err
-		}
 
 		// Skipped before the header is built, because archive/tar cannot
 		// represent a socket at all. A socket carries no data and is meaningless
@@ -282,6 +274,7 @@ func writeTree(ctx context.Context, tw *tar.Writer, srcDir string, skip SkipFunc
 
 		link := ""
 		if info.Mode()&os.ModeSymlink != 0 {
+			var err error
 			if link, err = root.Readlink(rel); err != nil {
 				return fmt.Errorf("reading symlink %q: %w", path, err)
 			}

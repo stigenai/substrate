@@ -1497,7 +1497,13 @@ metadata:
   labels:
     app: atenet-egress
 spec:
-  replicas: 1
+  # Two pods. A new pod is Ready before an old one stops.
+  replicas: 2
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxUnavailable: 0
+      maxSurge: 1
   selector:
     matchLabels:
       app: atenet-egress
@@ -1506,6 +1512,17 @@ spec:
       labels:
         app: atenet-egress
     spec:
+      # Best effort, so a one-node install still schedules both pods and the
+      # surge pod. The selector is empty, and matchLabelKeys narrows it to this
+      # pod's app label. The cordon component merges its own selector in here,
+      # and the API server refuses a key that is in both.
+      topologySpreadConstraints:
+      - maxSkew: 1
+        topologyKey: kubernetes.io/hostname
+        whenUnsatisfiable: ScheduleAnyway
+        labelSelector: {}
+        matchLabelKeys:
+        - app
       serviceAccountName: atenet-egress
       automountServiceAccountToken: false
       # sdsmint, ext-proc and envoy containers must share a UID: sdsmint and
@@ -1871,3 +1888,17 @@ spec:
     port: 443
     targetPort: https
     protocol: TCP
+---
+# A node drain must leave one gateway pod that serves.
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: atenet-egress
+  namespace: ate-system
+  labels:
+    app: atenet-egress
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels:
+      app: atenet-egress

@@ -382,6 +382,16 @@ new files have no entry: `aws`, `static-worker` and `layerfs-e2e`.
   but no upstream release has it yet.
 - **Remove when:** the stack moves to an upstream tag with ca89b3db24.
 
+### egress-dns-recovery
+
+- **Status:** `candidate`
+- **Upstream files:** `manifests/ate-install/atenet-egress.yaml`,
+  `cmd/ate-setup/internal/steps/{deploy,overlay}_test.go` and
+  `hack/verify-egress-demo.sh`.
+- **Reason:** one egress gateway pod stops all actor egress during a rollout
+  or a node drain. The gateway runs two pods with a PodDisruptionBudget.
+- **Remove when:** upstream merges it.
+
 ## Proto fields and migrations
 
 Upstream v1.1.0 took numbers that the fork used on v1.0.1. The fork now uses:

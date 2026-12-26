@@ -1918,6 +1918,8 @@ metadata:
     app: atenet-egress
 spec:
   minAvailable: 1
+  # A pod that is not ready serves nothing. Let a drain evict it.
+  unhealthyPodEvictionPolicy: AlwaysAllow
   selector:
     matchLabels:
       app: atenet-egress

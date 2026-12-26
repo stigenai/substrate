@@ -387,8 +387,10 @@ new files have no entry: `aws`, `static-worker` and `layerfs-e2e`.
 - **Status:** `candidate`
 - **Upstream files:** `manifests/ate-install/atenet-egress.yaml`,
   `cmd/atenet/internal/router/{router.go,README.md}`,
-  `cmd/ate-setup/internal/steps/{deploy,overlay}_test.go` and
-  `hack/verify-egress-demo.sh`.
+  `cmd/ate-setup/internal/steps/{deploy,overlay}_test.go`,
+  `hack/verify-egress-demo.sh`, `demos/egress/{README.md,test-egress.sh}`,
+  `docs/dev/mitm-egress-test-runbook.md` and
+  `docs/guides/egress-credential-injection.md`.
 - **Reason:** one egress gateway pod stops all actor egress during a rollout
   or a node drain. The gateway runs two pods with a PodDisruptionBudget. A pod
   that cannot resolve names stayed ready. ext-proc is now not ready while the

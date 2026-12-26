@@ -167,6 +167,9 @@ type: LOGICAL_DNS
 
 	d := findDeployment(t, egressManifest, "atenet-egress")
 	for _, c := range d.Spec.Template.Spec.Containers {
+		if c.Name == "ext-proc" && probePath(c.ReadinessProbe) != "/readyz" {
+			t.Errorf("ext-proc readiness probe = %q, want /readyz, which runs the DNS check", probePath(c.ReadinessProbe))
+		}
 		for _, p := range []struct{ kind, path string }{
 			{"liveness", probePath(c.LivenessProbe)},
 			{"startup", probePath(c.StartupProbe)},

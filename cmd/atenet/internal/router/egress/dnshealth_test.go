@@ -107,7 +107,8 @@ func TestEgressDNSStats(t *testing.T) {
 		{"fraction", reply(200, one("1.5")), false},
 		{"overflow", reply(200, one("18446744073709551616")), false},
 		{"trailing data", reply(200, one("1 x")), false},
-		{"oversized", reply(200, one(strings.Repeat("0", 2000)+"1")), false},
+		// The cut body would parse, so only the size check refuses it.
+		{"oversized", reply(200, dnsSuccessStat+": 1\n"+dnsFailureStat+": "+strings.Repeat("0", 2000)+"1\n"), false},
 		{"not found", reply(404, pair), false},
 		{"redirect", func(w http.ResponseWriter, r *http.Request) { http.Redirect(w, r, target.URL, http.StatusFound) }, false},
 		{"timeout", func(_ http.ResponseWriter, r *http.Request) { <-r.Context().Done() }, false},
@@ -123,6 +124,10 @@ func TestEgressDNSStats(t *testing.T) {
 			}))
 			defer admin.Close()
 			h := NewDNSHealth(admin.Listener.Addr().String(), http.DefaultTransport, time.Now)
+			// /readyz gives its checks 500ms.
+			if got := h.client.Timeout; got <= 0 || got >= 500*time.Millisecond {
+				t.Errorf("read timeout = %v, want below 500ms", got)
+			}
 			if err := h.Check(t.Context()); err != nil {
 				t.Errorf("Check() = %v, want nil: a read proves no DNS failure", err)
 			}

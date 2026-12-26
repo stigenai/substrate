@@ -212,6 +212,17 @@ DNS cache misses and TCP errors do not change the result. An Envoy config
 without the cluster stays ready, and ext-proc logs one warning. The check is
 off with `--atenet-dataplane=agentgateway`.
 
+Limits of the check:
+
+- A DNS outage that all pods see also stops egress that needs no DNS, such as
+  egress to an IP address.
+- A new pod is Ready before it can fail three reads. A rollout does not stop
+  because the new pods cannot resolve names.
+
+The gateway has a PodDisruptionBudget, `atenet-egress`. To roll back to a
+release with one replica, delete it. If you do not, a node drain cannot evict
+the gateway pod.
+
 ## modes
 
 One binary serves both directions, one per instance. `--mode` (required)

@@ -171,6 +171,10 @@ func requireEgressAvailability(t *testing.T, manifest []byte, wantEgress bool) {
 	if got := b.Spec.MinAvailable; got == nil || *got != intstr.FromInt32(1) || b.Spec.MaxUnavailable != nil {
 		t.Errorf("budget minAvailable = %v, maxUnavailable = %v, want 1 and unset", got, b.Spec.MaxUnavailable)
 	}
+	// A gateway that is not ready serves nothing, so a drain can evict it.
+	if got := b.Spec.UnhealthyPodEvictionPolicy; got == nil || *got != policyv1.AlwaysAllow {
+		t.Errorf("budget unhealthyPodEvictionPolicy = %v, want AlwaysAllow", got)
+	}
 	if got := d.Spec.Replicas; got == nil || *got != 2 {
 		t.Errorf("replicas = %v, want 2", got)
 	}

@@ -21,6 +21,8 @@ import (
 	"path/filepath"
 	"runtime"
 	"testing"
+
+	"golang.org/x/sys/unix"
 )
 
 func BenchmarkArchiveHeap(b *testing.B) {
@@ -28,18 +30,27 @@ func BenchmarkArchiveHeap(b *testing.B) {
 		for b.Loop() {
 			b.StopTimer()
 			dst := b.TempDir()
-			reader, writer, err := os.Pipe()
-			if err != nil {
+			var pipe [2]int
+			if err := unix.Pipe2(pipe[:], unix.O_CLOEXEC); err != nil {
 				b.Fatal(err)
 			}
+			reader := os.NewFile(uintptr(pipe[0]), "archive reader")
+			writer := os.NewFile(uintptr(pipe[1]), "archive writer")
 			defer reader.Close()
-			defer writer.Close()
+			archive := fmt.Sprintf("/proc/self/fd/%d", reader.Fd())
 			before := archiveHeap()
 			b.StartTimer()
 			done := make(chan error, 1)
+			finished := make(chan struct{})
 			go func() {
-				done <- Extract(fmt.Sprintf("/proc/self/fd/%d", reader.Fd()), dst)
+				err := Extract(archive, dst)
 				reader.Close()
+				done <- err
+				close(finished)
+			}()
+			defer func() {
+				writer.Close()
+				<-finished
 			}()
 			tw := tar.NewWriter(writer)
 			for shard := range 1000 {

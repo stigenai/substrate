@@ -335,8 +335,10 @@ new files have no entry: `aws`, `static-worker` and `layerfs-e2e`.
   entries at once. An actor in a microVM can write the host rootfs upper. It
   can swap a directory for a symlink during the walk, so atelet (root) changes
   a mode outside the bundle. `safefs.Walk` opens each directory relative to its
-  parent and reads 64 names at a time. `cmd/atelet/diskusage.go` is a fork
-  file (`atelet-disk-usage`) that uses it too.
+  parent and reads 64 names at a time. It does not open a directory that is 256
+  levels below the start, so a deep tree cannot make atelet hold thousands of
+  descriptors. `cmd/atelet/diskusage.go` is a fork file (`atelet-disk-usage`)
+  that uses it too.
 - **Remove when:** upstream merges it.
 
 ### x-net-bump

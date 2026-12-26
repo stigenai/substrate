@@ -28,10 +28,13 @@ import (
 const (
 	// walkBatch is the number of names Walk reads from a directory at once.
 	walkBatch = 64
-	// maxWalkPath bounds the depth of the walk. A level uses a path of at
-	// least two bytes and two descriptors, so a walk holds about 4096
-	// descriptors at most.
+	// maxWalkPath bounds the length of the paths that Walk builds.
 	maxWalkPath = 4096
+	// maxWalkDepth bounds the levels below the start entry that Walk opens.
+	// Each open level holds two descriptors, so a walk holds about 512.
+	// ponytail: entries below the limit are not visited. To visit them, close
+	// each parent before the descent and open it again after it.
+	maxWalkDepth = 256
 )
 
 // WalkFunc is called for each entry that Walk visits. dir is a root for the
@@ -78,8 +81,12 @@ func (w *walker) record(path string, err error) error {
 // Lstat reported. An entry that was replaced since then, by a symlink, a FIFO
 // or another file, is skipped. Walk follows no symlink below dir, so it visits
 // each path one time. Walk reads each directory in batches of 64 names, so a
-// directory with many entries does not take much memory. A path longer than
-// 4096 bytes is an error. An entry that is gone is skipped.
+// directory with many entries does not take much memory. Walk skips an entry
+// that is gone.
+//
+// A path longer than 4096 bytes is an error. Walk calls fn for a directory that
+// is 256 levels below the start entry, but does not open it. That is also an
+// error.
 //
 // fn can return fs.SkipDir like an fs.WalkDirFunc does. Any other error from
 // fn stops the walk. A file system error at the start entry also stops it.
@@ -91,7 +98,7 @@ func Walk(dir *os.Root, name string, fn WalkFunc) error {
 	}
 	defer d.Close()
 	w := walker{fn: fn, start: filepath.Join(dir.Name(), name)}
-	err = w.walk(dir, d, name, w.start)
+	err = w.walk(dir, d, name, w.start, 0)
 	if err != nil && !errors.Is(err, fs.SkipDir) {
 		return err
 	}
@@ -101,8 +108,9 @@ func Walk(dir *os.Root, name string, fn WalkFunc) error {
 	return nil
 }
 
-// walk visits name in dir. parent is dir opened as a file.
-func (w *walker) walk(dir *os.Root, parent *os.File, name, path string) error {
+// walk visits name in dir. parent is dir opened as a file. depth is the number
+// of levels between name and the start entry.
+func (w *walker) walk(dir *os.Root, parent *os.File, name, path string, depth int) error {
 	if len(path) > maxWalkPath {
 		return w.record(path, fmt.Errorf("%s: path is longer than %d bytes", path[:64], maxWalkPath))
 	}
@@ -119,6 +127,10 @@ func (w *walker) walk(dir *os.Root, parent *os.File, name, path string) error {
 	}
 	if err != nil || !info.IsDir() {
 		return err
+	}
+	if depth == maxWalkDepth {
+		// The path has at least two bytes per level, so it has 64 bytes.
+		return w.record(path, fmt.Errorf("%s: directory is %d levels below the start", path[:64], maxWalkDepth))
 	}
 	// fn or the actor can replace name here, so open it without a symlink
 	// or a blocking open, and compare the inode with the one that Lstat saw.
@@ -160,7 +172,7 @@ func (w *walker) walk(dir *os.Root, parent *os.File, name, path string) error {
 	for {
 		names, err := f.Readdirnames(walkBatch)
 		for _, n := range names {
-			if err := w.walk(child, f, n, filepath.Join(path, n)); err != nil {
+			if err := w.walk(child, f, n, filepath.Join(path, n), depth+1); err != nil {
 				// SkipDir from a file skips the rest of its directory.
 				if errors.Is(err, fs.SkipDir) {
 					return nil

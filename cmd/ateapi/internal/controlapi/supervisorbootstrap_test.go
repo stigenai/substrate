@@ -147,14 +147,18 @@ func TestSupervisorGoldenActorGetsNoActivation(t *testing.T) {
 func TestSupervisorResumeNeedsActivation(t *testing.T) {
 	template := supervisorbootstraptest.Template()
 	activation := &ateapi.SupervisorActivation{ActivationId: "activation-1", WorkerUid: "worker-pod-uid"}
+	invalid := supervisorbootstraptest.Template()
+	invalid.SnapshotConfig.PreferredFidelity = ateapi.SnapshotFidelity_SNAPSHOT_FIDELITY_MEMORY
 	for name, tc := range map[string]struct {
 		actorName  string
 		activation *ateapi.SupervisorActivation
+		tmpl       *ateapi.ActorTemplate
 		wantErr    bool
 	}{
-		"missing":      {actorName: "ordinary", wantErr: true},
-		"present":      {actorName: "ordinary", activation: activation},
-		"golden actor": {actorName: template.GetMetadata().GetUid()},
+		"missing":          {actorName: "ordinary", tmpl: template, wantErr: true},
+		"present":          {actorName: "ordinary", tmpl: template, activation: activation},
+		"golden actor":     {actorName: template.GetMetadata().GetUid(), tmpl: template},
+		"invalid template": {actorName: "ordinary", tmpl: invalid, activation: activation, wantErr: true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			w, atelet := newWireCaptureWorkflow(t, nil)
@@ -163,7 +167,7 @@ func TestSupervisorResumeNeedsActivation(t *testing.T) {
 				Metadata: &ateapi.ResourceMetadata{Atespace: ref.Atespace, Name: ref.Name},
 				Status:   &ateapi.ActorStatus{WorkerAssignment: wireTestAssignment(), SupervisorActivation: tc.activation},
 			}
-			_, _, _, err := w.ensureAteletRestored(context.Background(), ref, actor, template, nil, nil)
+			_, _, _, err := w.ensureAteletRestored(context.Background(), ref, actor, tc.tmpl, nil, nil)
 			if gotErr := err != nil; gotErr != tc.wantErr {
 				t.Fatalf("ensureAteletRestored() = %v, want error %t", err, tc.wantErr)
 			}

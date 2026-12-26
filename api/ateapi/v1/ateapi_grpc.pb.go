@@ -47,6 +47,7 @@ const (
 	Control_DeleteActorEgressPolicy_FullMethodName    = "/substrate.ateapi.v1.Control/DeleteActorEgressPolicy"
 	Control_MintActorJwt_FullMethodName               = "/substrate.ateapi.v1.Control/MintActorJwt"
 	Control_MintActorCertificate_FullMethodName       = "/substrate.ateapi.v1.Control/MintActorCertificate"
+	Control_MintActorInboundJwt_FullMethodName        = "/substrate.ateapi.v1.Control/MintActorInboundJwt"
 	Control_CreateTag_FullMethodName                  = "/substrate.ateapi.v1.Control/CreateTag"
 	Control_GetTag_FullMethodName                     = "/substrate.ateapi.v1.Control/GetTag"
 	Control_ListTags_FullMethodName                   = "/substrate.ateapi.v1.Control/ListTags"
@@ -138,6 +139,8 @@ type ControlClient interface {
 	// * Called by the egress gateway when actor client certificate injection is
 	// configured for outbound requests.
 	MintActorCertificate(ctx context.Context, in *MintActorCertificateRequest, opts ...grpc.CallOption) (*MintActorCertificateResponse, error)
+	// Mint a caller token for the Actor's current inbound activation.
+	MintActorInboundJwt(ctx context.Context, in *MintActorInboundJwtRequest, opts ...grpc.CallOption) (*MintActorInboundJwtResponse, error)
 	// Tag the external snapshot a suspended Actor holds. The tag gets its own
 	// copy of that snapshot, so suspending or deleting the Actor afterwards
 	// cannot collect it. When the Actor's latest snapshot is not uploaded yet,
@@ -387,6 +390,16 @@ func (c *controlClient) MintActorCertificate(ctx context.Context, in *MintActorC
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(MintActorCertificateResponse)
 	err := c.cc.Invoke(ctx, Control_MintActorCertificate_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *controlClient) MintActorInboundJwt(ctx context.Context, in *MintActorInboundJwtRequest, opts ...grpc.CallOption) (*MintActorInboundJwtResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(MintActorInboundJwtResponse)
+	err := c.cc.Invoke(ctx, Control_MintActorInboundJwt_FullMethodName, in, out, cOpts...)
 	if err != nil {
 		return nil, err
 	}
@@ -851,6 +864,8 @@ type ControlServer interface {
 	// * Called by the egress gateway when actor client certificate injection is
 	// configured for outbound requests.
 	MintActorCertificate(context.Context, *MintActorCertificateRequest) (*MintActorCertificateResponse, error)
+	// Mint a caller token for the Actor's current inbound activation.
+	MintActorInboundJwt(context.Context, *MintActorInboundJwtRequest) (*MintActorInboundJwtResponse, error)
 	// Tag the external snapshot a suspended Actor holds. The tag gets its own
 	// copy of that snapshot, so suspending or deleting the Actor afterwards
 	// cannot collect it. When the Actor's latest snapshot is not uploaded yet,
@@ -1007,6 +1022,9 @@ func (UnimplementedControlServer) MintActorJwt(context.Context, *MintActorJwtReq
 }
 func (UnimplementedControlServer) MintActorCertificate(context.Context, *MintActorCertificateRequest) (*MintActorCertificateResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method MintActorCertificate not implemented")
+}
+func (UnimplementedControlServer) MintActorInboundJwt(context.Context, *MintActorInboundJwtRequest) (*MintActorInboundJwtResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method MintActorInboundJwt not implemented")
 }
 func (UnimplementedControlServer) CreateTag(context.Context, *CreateTagRequest) (*Tag, error) {
 	return nil, status.Error(codes.Unimplemented, "method CreateTag not implemented")
@@ -1400,6 +1418,24 @@ func _Control_MintActorCertificate_Handler(srv interface{}, ctx context.Context,
 	}
 	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
 		return srv.(ControlServer).MintActorCertificate(ctx, req.(*MintActorCertificateRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _Control_MintActorInboundJwt_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(MintActorInboundJwtRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(ControlServer).MintActorInboundJwt(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: Control_MintActorInboundJwt_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(ControlServer).MintActorInboundJwt(ctx, req.(*MintActorInboundJwtRequest))
 	}
 	return interceptor(ctx, in, info, handler)
 }
@@ -2206,6 +2242,10 @@ var Control_ServiceDesc = grpc.ServiceDesc{
 			Handler:    _Control_MintActorCertificate_Handler,
 		},
 		{
+			MethodName: "MintActorInboundJwt",
+			Handler:    _Control_MintActorInboundJwt_Handler,
+		},
+		{
 			MethodName: "CreateTag",
 			Handler:    _Control_CreateTag_Handler,
 		},
@@ -2381,6 +2421,7 @@ const (
 	WorkerService_MintWorkerActorCertificate_FullMethodName = "/substrate.ateapi.v1.WorkerService/MintWorkerActorCertificate"
 	WorkerService_MintWorkerActorJwt_FullMethodName         = "/substrate.ateapi.v1.WorkerService/MintWorkerActorJwt"
 	WorkerService_MintSupervisorBootstrap_FullMethodName    = "/substrate.ateapi.v1.WorkerService/MintSupervisorBootstrap"
+	WorkerService_GetActorInboundIdentity_FullMethodName    = "/substrate.ateapi.v1.WorkerService/GetActorInboundIdentity"
 	WorkerService_RequestActorSuspend_FullMethodName        = "/substrate.ateapi.v1.WorkerService/RequestActorSuspend"
 	WorkerService_ReportActorSnapshotState_FullMethodName   = "/substrate.ateapi.v1.WorkerService/ReportActorSnapshotState"
 	WorkerService_ReportActorCrashed_FullMethodName         = "/substrate.ateapi.v1.WorkerService/ReportActorCrashed"
@@ -2454,6 +2495,8 @@ type WorkerServiceClient interface {
 	MintWorkerActorJwt(ctx context.Context, in *MintWorkerActorJwtRequest, opts ...grpc.CallOption) (*MintWorkerActorJwtResponse, error)
 	// Mint a protected per-activation token for the assigned atelet only.
 	MintSupervisorBootstrap(ctx context.Context, in *MintSupervisorBootstrapRequest, opts ...grpc.CallOption) (*MintSupervisorBootstrapResponse, error)
+	// Get the public verifier document for an Actor activation on the caller's node.
+	GetActorInboundIdentity(ctx context.Context, in *GetActorInboundIdentityRequest, opts ...grpc.CallOption) (*GetActorInboundIdentityResponse, error)
 	// RequestActorSuspend asks the control plane to suspend an Actor that the
 	// calling Worker hosts. Only the Worker can observe what makes an Actor
 	// worth reclaiming -- whether its workload still has anything to do -- and
@@ -2566,6 +2609,16 @@ func (c *workerServiceClient) MintSupervisorBootstrap(ctx context.Context, in *M
 	return out, nil
 }
 
+func (c *workerServiceClient) GetActorInboundIdentity(ctx context.Context, in *GetActorInboundIdentityRequest, opts ...grpc.CallOption) (*GetActorInboundIdentityResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(GetActorInboundIdentityResponse)
+	err := c.cc.Invoke(ctx, WorkerService_GetActorInboundIdentity_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 func (c *workerServiceClient) RequestActorSuspend(ctx context.Context, in *RequestActorSuspendRequest, opts ...grpc.CallOption) (*RequestActorSuspendResponse, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(RequestActorSuspendResponse)
@@ -2664,6 +2717,8 @@ type WorkerServiceServer interface {
 	MintWorkerActorJwt(context.Context, *MintWorkerActorJwtRequest) (*MintWorkerActorJwtResponse, error)
 	// Mint a protected per-activation token for the assigned atelet only.
 	MintSupervisorBootstrap(context.Context, *MintSupervisorBootstrapRequest) (*MintSupervisorBootstrapResponse, error)
+	// Get the public verifier document for an Actor activation on the caller's node.
+	GetActorInboundIdentity(context.Context, *GetActorInboundIdentityRequest) (*GetActorInboundIdentityResponse, error)
 	// RequestActorSuspend asks the control plane to suspend an Actor that the
 	// calling Worker hosts. Only the Worker can observe what makes an Actor
 	// worth reclaiming -- whether its workload still has anything to do -- and
@@ -2733,6 +2788,9 @@ func (UnimplementedWorkerServiceServer) MintWorkerActorJwt(context.Context, *Min
 }
 func (UnimplementedWorkerServiceServer) MintSupervisorBootstrap(context.Context, *MintSupervisorBootstrapRequest) (*MintSupervisorBootstrapResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method MintSupervisorBootstrap not implemented")
+}
+func (UnimplementedWorkerServiceServer) GetActorInboundIdentity(context.Context, *GetActorInboundIdentityRequest) (*GetActorInboundIdentityResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method GetActorInboundIdentity not implemented")
 }
 func (UnimplementedWorkerServiceServer) RequestActorSuspend(context.Context, *RequestActorSuspendRequest) (*RequestActorSuspendResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method RequestActorSuspend not implemented")
@@ -2872,6 +2930,24 @@ func _WorkerService_MintSupervisorBootstrap_Handler(srv interface{}, ctx context
 	return interceptor(ctx, in, info, handler)
 }
 
+func _WorkerService_GetActorInboundIdentity_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(GetActorInboundIdentityRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(WorkerServiceServer).GetActorInboundIdentity(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: WorkerService_GetActorInboundIdentity_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(WorkerServiceServer).GetActorInboundIdentity(ctx, req.(*GetActorInboundIdentityRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 func _WorkerService_RequestActorSuspend_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
 	in := new(RequestActorSuspendRequest)
 	if err := dec(in); err != nil {
@@ -2956,6 +3032,10 @@ var WorkerService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "MintSupervisorBootstrap",
 			Handler:    _WorkerService_MintSupervisorBootstrap_Handler,
+		},
+		{
+			MethodName: "GetActorInboundIdentity",
+			Handler:    _WorkerService_GetActorInboundIdentity_Handler,
 		},
 		{
 			MethodName: "RequestActorSuspend",

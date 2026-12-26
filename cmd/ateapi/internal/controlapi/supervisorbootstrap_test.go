@@ -186,6 +186,115 @@ func TestSupervisorResumeNeedsActivation(t *testing.T) {
 	}
 }
 
+// newRemadeTemplateWorkflow seeds a RUNNING actor from an ordinary template,
+// then deletes that template and makes it again as a protected supervisor. It
+// returns the new template.
+func newRemadeTemplateWorkflow(t *testing.T, persistence store.Interface) (*ActorWorkflow, *capturingAtelet, resources.ActorRef, *ateapi.ActorTemplate) {
+	t.Helper()
+	ctx := context.Background()
+	w := newTestActorWorkflow(t, persistence, "team-a", "tmpl")
+	atelet := &capturingAtelet{}
+	w.dialer = newNodeAteletDialer(t, atelet)
+	ref := resources.ActorRef{Atespace: "team-a", Name: "ordinary"}
+	actor := storetest.MustCreateActor(t, ctx, persistence, &ateapi.Actor{
+		Metadata:      &ateapi.ResourceMetadata{Atespace: ref.Atespace, Name: ref.Name},
+		ActorTemplate: &ateapi.ObjectRef{Atespace: "team-a", Name: "tmpl"},
+		Status: &ateapi.ActorStatus{
+			State:            ateapi.ActorState_ACTOR_STATE_RUNNING,
+			AssignedNode:     wireTestAssignment().GetNodeName(),
+			WorkerAssignment: wireTestAssignment(),
+		},
+	})
+	seedWireWorker(t, ctx, persistence, assignmentOf(actor))
+
+	templateRef := resources.ActorTemplateRef{Atespace: "team-a", Name: "tmpl"}
+	if _, err := persistence.DeleteActorTemplate(ctx, templateRef, store.Precondition{}); err != nil {
+		t.Fatalf("DeleteActorTemplate: %v", err)
+	}
+	protected := supervisorbootstraptest.Template()
+	protected.Metadata = &ateapi.ResourceMetadata{Atespace: templateRef.Atespace, Name: templateRef.Name}
+	protected.SnapshotConfig.StorageLocation = "gs://snapshots"
+	protected.SnapshotConfig.PreferredFidelity = ateapi.SnapshotFidelity_SNAPSHOT_FIDELITY_ROOTFS
+	stored, err := persistence.CreateActorTemplate(ctx, protected)
+	if err != nil {
+		t.Fatalf("CreateActorTemplate: %v", err)
+	}
+	return w, atelet, ref, stored
+}
+
+// The root file system of a workload that did not start under a protected
+// template must not come back under an activation of that template.
+func TestSupervisorSuspendFidelity(t *testing.T) {
+	const (
+		volumes = ateapi.SnapshotFidelity_SNAPSHOT_FIDELITY_VOLUMES
+		rootfs  = ateapi.SnapshotFidelity_SNAPSHOT_FIDELITY_ROOTFS
+	)
+	activation := func(templateUID string) *ateapi.SupervisorActivation {
+		return &ateapi.SupervisorActivation{ActivationId: "activation-1", WorkerUid: "worker-pod-uid", TemplateUid: templateUID}
+	}
+	for name, tc := range map[string]struct {
+		mode suspendMode
+		// seed changes the running actor before the suspend.
+		seed func(*testing.T, *ateapi.Actor, *ateapi.ActorTemplate)
+		want ateapi.SnapshotFidelity
+	}{
+		"ordinary workload, sync":  {mode: suspendSync, want: volumes},
+		"ordinary workload, async": {mode: suspendAsync, want: volumes},
+		"workload of an earlier protected template": {mode: suspendSync, want: volumes, seed: func(_ *testing.T, a *ateapi.Actor, _ *ateapi.ActorTemplate) {
+			a.Status.SupervisorActivation = activation("00000000-0000-4000-8000-000000000000")
+		}},
+		"workload of this template": {mode: suspendSync, want: rootfs, seed: func(_ *testing.T, a *ateapi.Actor, tmpl *ateapi.ActorTemplate) {
+			a.Status.SupervisorActivation = activation(tmpl.GetMetadata().GetUid())
+		}},
+		// A release without the rule recorded ROOTFS, then refused the Checkpoint.
+		"retry of a suspend recorded as rootfs": {mode: suspendSync, want: volumes, seed: func(t *testing.T, a *ateapi.Actor, tmpl *ateapi.ActorTemplate) {
+			a.Status.State = ateapi.ActorState_ACTOR_STATE_SUSPENDING
+			a.Status.LastAssignedGeneration = 1
+			uri := mustActorSnapshotURI(t, tmpl, a, "snap-1")
+			a.Status.Snapshots = []*ateapi.Snapshot{newDurableSnapshot(1, ateapi.SnapshotOwner_SNAPSHOT_OWNER_ACTOR, rootfs, tmpl.GetMetadata().GetUid(), uri.Name(), uri.String(), ateapi.SnapshotStorageState_SNAPSHOT_STORAGE_STATE_PENDING)}
+		}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			ctx := context.Background()
+			persistence := newTestPersistence(t)
+			w, atelet, ref, tmpl := newRemadeTemplateWorkflow(t, persistence)
+			if tc.seed != nil {
+				running := mustReadActor(t, ctx, persistence, ref)
+				if _, err := persistence.UpdateActor(ctx, ref, store.PreconditionFrom(running), func(a *ateapi.Actor) error {
+					tc.seed(t, a, tmpl)
+					return nil
+				}); err != nil {
+					t.Fatalf("UpdateActor: %v", err)
+				}
+			}
+
+			if _, err := w.SuspendActor(ctx, ref, store.Precondition{}, tc.mode); err != nil {
+				t.Fatalf("SuspendActor: %v", err)
+			}
+
+			if got := atelet.checkpointRequest().GetSnapshot().GetFidelity(); got != fidelityToAtelet(tc.want) {
+				t.Errorf("Checkpoint fidelity = %v, want %v", got, tc.want)
+			}
+			stored := mustReadActor(t, ctx, persistence, ref)
+			if got := snapshotAtLatestGeneration(stored.GetStatus()).GetFidelity(); got != tc.want {
+				t.Errorf("stored fidelity = %v, want %v", got, tc.want)
+			}
+
+			// Resume as assignWorkerAttempt leaves the actor.
+			resuming := proto.CloneOf(stored)
+			resuming.Status.WorkerAssignment = wireTestAssignment()
+			resuming.Status.SupervisorActivation = activation(tmpl.GetMetadata().GetUid())
+			if _, _, _, err := w.ensureAteletRestored(ctx, ref, resuming, tmpl, nil, nil); err != nil {
+				t.Fatalf("ensureAteletRestored: %v", err)
+			}
+			restore, _ := atelet.requests()
+			if got := restore.GetSnapshot().GetFidelity(); got != fidelityToAtelet(tc.want) {
+				t.Errorf("Restore fidelity = %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
+
 // A person can delete a template and make it again with a supervisor bootstrap
 // source while an actor from the ordinary one runs. That actor has no activation
 // and must stop all the same.
@@ -215,31 +324,7 @@ func TestSupervisorTemplateRemadeUnderOrdinaryActor(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			ctx := context.Background()
 			persistence := newTestPersistence(t)
-			w := newTestActorWorkflow(t, persistence, "team-a", "tmpl")
-			atelet := &capturingAtelet{}
-			w.dialer = newNodeAteletDialer(t, atelet)
-			ref := resources.ActorRef{Atespace: "team-a", Name: "ordinary"}
-			actor := storetest.MustCreateActor(t, ctx, persistence, &ateapi.Actor{
-				Metadata:      &ateapi.ResourceMetadata{Atespace: ref.Atespace, Name: ref.Name},
-				ActorTemplate: &ateapi.ObjectRef{Atespace: "team-a", Name: "tmpl"},
-				Status: &ateapi.ActorStatus{
-					State:            ateapi.ActorState_ACTOR_STATE_RUNNING,
-					AssignedNode:     wireTestAssignment().GetNodeName(),
-					WorkerAssignment: wireTestAssignment(),
-				},
-			})
-			seedWireWorker(t, ctx, persistence, assignmentOf(actor))
-
-			templateRef := resources.ActorTemplateRef{Atespace: "team-a", Name: "tmpl"}
-			if _, err := persistence.DeleteActorTemplate(ctx, templateRef, store.Precondition{}); err != nil {
-				t.Fatalf("DeleteActorTemplate: %v", err)
-			}
-			protected := supervisorbootstraptest.Template()
-			protected.Metadata = &ateapi.ResourceMetadata{Atespace: templateRef.Atespace, Name: templateRef.Name}
-			protected.SnapshotConfig.StorageLocation = "gs://snapshots"
-			if _, err := persistence.CreateActorTemplate(ctx, protected); err != nil {
-				t.Fatalf("CreateActorTemplate: %v", err)
-			}
+			w, atelet, ref, _ := newRemadeTemplateWorkflow(t, persistence)
 
 			if err := tc.stop(ctx, w, ref); err != nil {
 				t.Fatalf("stop: %v", err)

@@ -783,6 +783,18 @@ func TestExtractReplacesExisting(t *testing.T) {
 	}
 }
 
+func TestDirectoryMetaRetainsOnlyRestorableXattrs(t *testing.T) {
+	const kept = "SCHILY.xattr.user.overlay.opaque"
+	meta := directoryMeta(&tar.Header{PAXRecords: map[string]string{
+		kept:                               "y",
+		"SCHILY.xattr.security.capability": "discard",
+		"comment":                          "discard",
+	}})
+	if len(meta.pax) != 1 || meta.pax[kept] != "y" {
+		t.Fatalf("retained PAX records = %v, want only %s=y", meta.pax, kept)
+	}
+}
+
 func TestExtractRepeatedDirectory(t *testing.T) {
 	tarPath := filepath.Join(t.TempDir(), "old.tar")
 	mtime := time.Unix(12345, 0)

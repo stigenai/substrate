@@ -16,6 +16,7 @@ package controlapi
 
 import (
 	"context"
+	"errors"
 	"testing"
 	"time"
 
@@ -25,6 +26,7 @@ import (
 	"go.ate.dev/substrate/cmd/ateapi/internal/store/storetest"
 	"go.ate.dev/substrate/cmd/ateapi/internal/workercache"
 	"go.ate.dev/substrate/internal/apierror"
+	"go.ate.dev/substrate/internal/proto/ateletpb"
 	"go.ate.dev/substrate/internal/resources"
 	"go.ate.dev/substrate/internal/supervisorbootstrap/supervisorbootstraptest"
 	"google.golang.org/grpc/codes"
@@ -142,11 +144,127 @@ func TestSupervisorGoldenActorGetsNoActivation(t *testing.T) {
 	}
 }
 
-func TestSupervisorWorkloadNeedsActivation(t *testing.T) {
+func TestSupervisorResumeNeedsActivation(t *testing.T) {
 	template := supervisorbootstraptest.Template()
-	actor := &ateapi.Actor{Metadata: &ateapi.ResourceMetadata{Atespace: "team-a", Name: "ordinary"}}
-	if _, err := workloadSpecFromActorTemplate(template, actor, nil, nil); err == nil {
-		t.Fatal("protected actor without an activation admitted")
+	activation := &ateapi.SupervisorActivation{ActivationId: "activation-1", WorkerUid: "worker-pod-uid"}
+	for name, tc := range map[string]struct {
+		actorName  string
+		activation *ateapi.SupervisorActivation
+		wantErr    bool
+	}{
+		"missing":      {actorName: "ordinary", wantErr: true},
+		"present":      {actorName: "ordinary", activation: activation},
+		"golden actor": {actorName: template.GetMetadata().GetUid()},
+	} {
+		t.Run(name, func(t *testing.T) {
+			w, atelet := newWireCaptureWorkflow(t, nil)
+			ref := resources.ActorRef{Atespace: "team-a", Name: tc.actorName}
+			actor := &ateapi.Actor{
+				Metadata: &ateapi.ResourceMetadata{Atespace: ref.Atespace, Name: ref.Name},
+				Status:   &ateapi.ActorStatus{WorkerAssignment: wireTestAssignment(), SupervisorActivation: tc.activation},
+			}
+			_, _, _, err := w.ensureAteletRestored(context.Background(), ref, actor, template, nil, nil)
+			if gotErr := err != nil; gotErr != tc.wantErr {
+				t.Fatalf("ensureAteletRestored() = %v, want error %t", err, tc.wantErr)
+			}
+			restore, run := atelet.requests()
+			if restore != nil || (run == nil) != tc.wantErr {
+				t.Fatalf("Restore = %v, Run = %v, want Run only without an error", restore, run)
+			}
+			if tc.wantErr {
+				return
+			}
+			b := run.GetSpec().GetVolumes()[0].GetSystemInfo().GetDataSources()[0].GetSupervisorBootstrap()
+			if b.GetActivationId() != tc.activation.GetActivationId() || b.GetWorkerUid() != tc.activation.GetWorkerUid() {
+				t.Fatalf("Run carried %v, want %v", b, tc.activation)
+			}
+		})
+	}
+}
+
+// A person can delete a template and make it again with a supervisor bootstrap
+// source while an actor from the ordinary one runs. That actor has no activation
+// and must stop all the same.
+func TestSupervisorTemplateRemadeUnderOrdinaryActor(t *testing.T) {
+	suspend := func(mode suspendMode) func(context.Context, *ActorWorkflow, resources.ActorRef) error {
+		return func(ctx context.Context, w *ActorWorkflow, ref resources.ActorRef) error {
+			_, err := w.SuspendActor(ctx, ref, store.Precondition{}, mode)
+			return err
+		}
+	}
+	for name, tc := range map[string]struct {
+		stop func(context.Context, *ActorWorkflow, resources.ActorRef) error
+		// UNSPECIFIED means that the store must not keep the actor.
+		wantState ateapi.ActorState
+	}{
+		"suspend sync":  {stop: suspend(suspendSync), wantState: ateapi.ActorState_ACTOR_STATE_SUSPENDED},
+		"suspend async": {stop: suspend(suspendAsync), wantState: ateapi.ActorState_ACTOR_STATE_SUSPENDED},
+		"delete": {stop: func(ctx context.Context, w *ActorWorkflow, ref resources.ActorRef) error {
+			_, err := w.DeleteActor(ctx, ref, store.Precondition{})
+			return err
+		}},
+		"revert": {stop: func(ctx context.Context, w *ActorWorkflow, ref resources.ActorRef) error {
+			_, err := w.RevertActor(ctx, ref, store.Precondition{})
+			return err
+		}, wantState: ateapi.ActorState_ACTOR_STATE_SUSPENDED},
+	} {
+		t.Run(name, func(t *testing.T) {
+			ctx := context.Background()
+			persistence := newTestPersistence(t)
+			w := newTestActorWorkflow(t, persistence, "team-a", "tmpl")
+			atelet := &capturingAtelet{}
+			w.dialer = newNodeAteletDialer(t, atelet)
+			ref := resources.ActorRef{Atespace: "team-a", Name: "ordinary"}
+			actor := storetest.MustCreateActor(t, ctx, persistence, &ateapi.Actor{
+				Metadata:      &ateapi.ResourceMetadata{Atespace: ref.Atespace, Name: ref.Name},
+				ActorTemplate: &ateapi.ObjectRef{Atespace: "team-a", Name: "tmpl"},
+				Status: &ateapi.ActorStatus{
+					State:            ateapi.ActorState_ACTOR_STATE_RUNNING,
+					AssignedNode:     wireTestAssignment().GetNodeName(),
+					WorkerAssignment: wireTestAssignment(),
+				},
+			})
+			seedWireWorker(t, ctx, persistence, assignmentOf(actor))
+
+			templateRef := resources.ActorTemplateRef{Atespace: "team-a", Name: "tmpl"}
+			if _, err := persistence.DeleteActorTemplate(ctx, templateRef, store.Precondition{}); err != nil {
+				t.Fatalf("DeleteActorTemplate: %v", err)
+			}
+			protected := supervisorbootstraptest.Template()
+			protected.Metadata = &ateapi.ResourceMetadata{Atespace: templateRef.Atespace, Name: templateRef.Name}
+			protected.SnapshotConfig.StorageLocation = "gs://snapshots"
+			if _, err := persistence.CreateActorTemplate(ctx, protected); err != nil {
+				t.Fatalf("CreateActorTemplate: %v", err)
+			}
+
+			if err := tc.stop(ctx, w, ref); err != nil {
+				t.Fatalf("stop: %v", err)
+			}
+
+			var spec *ateletpb.WorkloadSpec
+			if checkpoint := atelet.checkpointRequest(); checkpoint != nil {
+				spec = checkpoint.GetSpec()
+			} else {
+				spec = atelet.terminate.GetSpec()
+			}
+			if len(spec.GetVolumes()) != 1 {
+				t.Fatalf("spec = %v, want the bootstrap volume", spec)
+			}
+			b := spec.GetVolumes()[0].GetSystemInfo().GetDataSources()[0].GetSupervisorBootstrap()
+			if b == nil || b.GetActivationId() != "" || b.GetWorkerUid() != "" || spec.GetSupervisorActivation() != nil {
+				t.Fatalf("spec = %v, want a bootstrap source with no identity", spec)
+			}
+			stored, err := persistence.GetActor(ctx, ref)
+			if tc.wantState == ateapi.ActorState_ACTOR_STATE_UNSPECIFIED {
+				if !errors.Is(err, store.ErrNotFound) {
+					t.Fatalf("GetActor = %v, %v, want ErrNotFound", stored.GetStatus(), err)
+				}
+				return
+			}
+			if err != nil || stored.GetStatus().GetState() != tc.wantState {
+				t.Fatalf("GetActor = %v, %v, want %v", stored.GetStatus(), err, tc.wantState)
+			}
+		})
 	}
 }
 

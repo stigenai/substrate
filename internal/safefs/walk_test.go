@@ -378,3 +378,86 @@ func TestWalkChmodConfined(t *testing.T) {
 		t.Fatalf("outside mode %v, want 0555", fi.Mode().Perm())
 	}
 }
+
+func TestWalkDepthLimit(t *testing.T) {
+	// walk makes each chain: a directory, then levels-1 directories below it,
+	// then a file. It returns the deepest level visited and the descriptor peak.
+	walk := func(t *testing.T, levels int, onDir func(level int) error, chains ...string) (visited []string, deepest, peak int, err error) {
+		t.Helper()
+		root := t.TempDir()
+		for _, c := range chains {
+			mustWrite(t, filepath.Join(root, c, "keep"))
+			mustWrite(t, filepath.Join(root, c, strings.Repeat("d/", levels-1), "f"))
+		}
+		r, err := os.OpenRoot(root)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer r.Close()
+		openFDs := func() int {
+			es, err := os.ReadDir("/dev/fd")
+			if err != nil {
+				t.Fatal(err)
+			}
+			return len(es)
+		}
+		before := openFDs()
+		err = Walk(r, ".", func(_ *os.Root, _, path string, info fs.FileInfo) error {
+			rel, _ := filepath.Rel(root, path)
+			visited = append(visited, rel)
+			peak = max(peak, openFDs()-before)
+			if rel == "." {
+				return nil
+			}
+			level := strings.Count(rel, "/") + 1
+			deepest = max(deepest, level)
+			if info.IsDir() && onDir != nil {
+				return onDir(level)
+			}
+			return nil
+		})
+		if after := openFDs(); after != before {
+			t.Errorf("%d descriptors open after the walk, want %d", after, before)
+		}
+		return visited, deepest, peak, err
+	}
+
+	t.Run("deeper than the limit", func(t *testing.T) {
+		visited, deepest, peak, err := walk(t, 300, nil, "a", "b")
+		var skipped *SkippedError
+		if !errors.As(err, &skipped) || skipped.Count != 2 || skipped.First == nil {
+			t.Errorf("got %v, want two skipped entries", err)
+		}
+		if peak > 520 {
+			t.Errorf("walk held %d descriptors, want at most 520", peak)
+		}
+		if deepest != 256 {
+			t.Errorf("deepest visited level = %d, want 256", deepest)
+		}
+		for _, p := range []string{"a/keep", "b/keep"} {
+			if !slices.Contains(visited, p) {
+				t.Errorf("did not visit %q", p)
+			}
+		}
+	})
+
+	t.Run("at the limit", func(t *testing.T) {
+		// The deepest directory is at level 255 and its file at level 256.
+		_, deepest, _, err := walk(t, 255, nil, "a")
+		if err != nil || deepest != 256 {
+			t.Fatalf("got level %d and error %v, want level 256 and no error", deepest, err)
+		}
+	})
+
+	t.Run("SkipDir at the limit", func(t *testing.T) {
+		_, _, _, err := walk(t, 300, func(level int) error {
+			if level == 256 {
+				return fs.SkipDir
+			}
+			return nil
+		}, "a")
+		if err != nil {
+			t.Fatalf("got %v, want no skipped entry", err)
+		}
+	})
+}

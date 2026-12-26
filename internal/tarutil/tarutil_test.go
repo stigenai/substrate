@@ -608,8 +608,14 @@ func TestRoundTripOwnership(t *testing.T) {
 	if err := os.WriteFile(path, []byte("data"), 0o644); err != nil {
 		t.Fatalf("writing file: %v", err)
 	}
-	if err := os.Chown(path, uid, gid); err != nil {
-		t.Fatalf("chown: %v", err)
+	if err := os.Mkdir(filepath.Join(src, "owned-dir"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	names := []string{"owned.txt", "owned-dir"}
+	for _, name := range names {
+		if err := os.Chown(filepath.Join(src, name), uid, gid); err != nil {
+			t.Fatalf("chown %s: %v", name, err)
+		}
 	}
 
 	tarPath := filepath.Join(t.TempDir(), "owned.tar")
@@ -621,16 +627,18 @@ func TestRoundTripOwnership(t *testing.T) {
 		t.Fatalf("Extract: %v", err)
 	}
 
-	st, err := os.Stat(filepath.Join(dst, "owned.txt"))
-	if err != nil {
-		t.Fatalf("stat restored file: %v", err)
-	}
-	sys, ok := st.Sys().(*syscall.Stat_t)
-	if !ok {
-		t.Fatal("stat has no syscall.Stat_t")
-	}
-	if sys.Uid != uid || sys.Gid != gid {
-		t.Errorf("restored ownership = %d:%d, want %d:%d", sys.Uid, sys.Gid, uid, gid)
+	for _, name := range names {
+		st, err := os.Stat(filepath.Join(dst, name))
+		if err != nil {
+			t.Fatalf("stat restored %s: %v", name, err)
+		}
+		sys, ok := st.Sys().(*syscall.Stat_t)
+		if !ok {
+			t.Fatal("stat has no syscall.Stat_t")
+		}
+		if sys.Uid != uid || sys.Gid != gid {
+			t.Errorf("restored %s ownership = %d:%d, want %d:%d", name, sys.Uid, sys.Gid, uid, gid)
+		}
 	}
 }
 

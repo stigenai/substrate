@@ -110,6 +110,14 @@ service Control {
     };
   }
 
+  // Mint a caller token for the Actor's current inbound activation.
+  rpc MintActorInboundJwt(MintActorInboundJwtRequest) returns (MintActorInboundJwtResponse) {
+    option (method) = {
+      resource : "Actor"
+      preview_gate : {name : "ActorInboundIdentity"}
+    };
+  }
+
   // Tag the external snapshot a suspended Actor holds. The tag gets its own
   // copy of that snapshot, so suspending or deleting the Actor afterwards
   // cannot collect it. When the Actor's latest snapshot is not uploaded yet,
@@ -1265,6 +1273,21 @@ message ActorStatus {
   //
   // +k8s:optional
   string supervisor_stop_node = 11;
+
+  // +k8s:optional
+  InboundActivation inbound_activation = 12 [ (field).preview_gate = {
+    name : "ActorInboundIdentity"
+    allow_when_disabled : true
+  } ];
+}
+
+message InboundActivation {
+  // +k8s:required
+  // +k8s:format=k8s-uuid
+  string activation_id = 1;
+  // +k8s:required
+  // +k8s:format=k8s-uuid
+  string template_uid = 2;
 }
 
 // SupervisorActivation is retained before a protected actor starts.
@@ -2918,6 +2941,20 @@ message GetTagRequest {
   ObjectRef tag = 1;
 }
 
+message MintActorInboundJwtRequest {
+  // +k8s:required
+  // +k8s:subfield(atespace)=+k8s:required
+  ObjectRef actor = 1;
+  // +k8s:required
+  // +k8s:format=k8s-uuid
+  string actor_uid = 2;
+}
+
+message MintActorInboundJwtResponse {
+  string inbound_jwt = 1 [ debug_redact = true ];
+  google.protobuf.Timestamp expire_time = 2;
+}
+
 // Request message for MintActorJwt.
 message MintActorJwtRequest {
   // The actor for which the JWT should be issued.
@@ -3768,6 +3805,9 @@ service WorkerService {
   // Mint a protected per-activation token for the assigned atelet only.
   rpc MintSupervisorBootstrap(MintSupervisorBootstrapRequest) returns (MintSupervisorBootstrapResponse);
 
+  // Get the public verifier document for an Actor activation on the caller's node.
+  rpc GetActorInboundIdentity(GetActorInboundIdentityRequest) returns (GetActorInboundIdentityResponse);
+
   // RequestActorSuspend asks the control plane to suspend an Actor that the
   // calling Worker hosts. Only the Worker can observe what makes an Actor
   // worth reclaiming -- whether its workload still has anything to do -- and
@@ -3986,6 +4026,22 @@ message MintWorkerActorJwtResponse {
 
   // expire_time is when actor_jwt expires. Equal to its exp claim.
   google.protobuf.Timestamp expire_time = 2;
+}
+
+message GetActorInboundIdentityRequest {
+  // +k8s:required
+  // +k8s:subfield(atespace)=+k8s:required
+  ObjectRef actor = 1;
+  // +k8s:required
+  // +k8s:format=k8s-uuid
+  string actor_uid = 2;
+  // +k8s:required
+  // +k8s:format=k8s-uuid
+  string activation_id = 3;
+}
+
+message GetActorInboundIdentityResponse {
+  bytes document = 1 [ debug_redact = true ];
 }
 
 // MintSupervisorBootstrapRequest names retained server authority, never claims it.

@@ -987,6 +987,25 @@ data:
                   "@type": type.googleapis.com/envoy.extensions.filters.http.router.v3.Router
 
       clusters:
+      # No route leads here. Envoy resolves this name on a timer, with the
+      # pod's search domains, and ext-proc is not ready while that keeps
+      # failing (egress.DNSHealth). It does not show that every external name
+      # resolves.
+      # STRICT_DNS counts an empty answer as a success.
+      - name: egress_dns_probe
+        connect_timeout: 1s
+        type: LOGICAL_DNS
+        dns_lookup_family: AUTO
+        dns_refresh_rate: 5s
+        dns_failure_refresh_rate: { base_interval: 5s, max_interval: 5s }
+        respect_dns_ttl: false
+        load_assignment:
+          cluster_name: egress_dns_probe
+          endpoints:
+          - lb_endpoints:
+            - endpoint:
+                address:
+                  socket_address: { address: kubernetes.default.svc, port_value: 443 }
       - name: envoy_admin
         connect_timeout: 0.25s
         type: STATIC
@@ -1497,7 +1516,13 @@ metadata:
   labels:
     app: atenet-egress
 spec:
-  replicas: 1
+  # Two pods. A new pod is Ready before an old one stops.
+  replicas: 2
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxUnavailable: 0
+      maxSurge: 1
   selector:
     matchLabels:
       app: atenet-egress
@@ -1506,6 +1531,17 @@ spec:
       labels:
         app: atenet-egress
     spec:
+      # Best effort, so a one-node install still schedules both pods and the
+      # surge pod. The selector is empty, and matchLabelKeys narrows it to this
+      # pod's app label. The cordon component merges its own selector in here,
+      # and the API server refuses a key that is in both.
+      topologySpreadConstraints:
+      - maxSkew: 1
+        topologyKey: kubernetes.io/hostname
+        whenUnsatisfiable: ScheduleAnyway
+        labelSelector: {}
+        matchLabelKeys:
+        - app
       serviceAccountName: atenet-egress
       automountServiceAccountToken: false
       # sdsmint, ext-proc and envoy containers must share a UID: sdsmint and
@@ -1871,3 +1907,19 @@ spec:
     port: 443
     targetPort: https
     protocol: TCP
+---
+# A node drain must leave one gateway pod that serves.
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: atenet-egress
+  namespace: ate-system
+  labels:
+    app: atenet-egress
+spec:
+  minAvailable: 1
+  # A pod that is not ready serves nothing. Let a drain evict it.
+  unhealthyPodEvictionPolicy: AlwaysAllow
+  selector:
+    matchLabels:
+      app: atenet-egress

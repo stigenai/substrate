@@ -400,7 +400,7 @@ func TestRemoveSkippedGateways(t *testing.T) {
 	}
 	egress := []string{
 		"ConfigMap/atenet-egress", "ConfigMap/atenet-egress-agentgateway-substrate-config",
-		"Deployment/atenet-egress", "Service/atenet-egress", "ServiceAccount/atenet-egress",
+		"Deployment/atenet-egress", "PodDisruptionBudget/atenet-egress", "Service/atenet-egress", "ServiceAccount/atenet-egress",
 	}
 	bundledProvider := []string{
 		"ClusterRole/k8s-credential-provider-secret-reader", "ClusterRoleBinding/k8s-credential-provider-secret-reader",

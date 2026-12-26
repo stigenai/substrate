@@ -25,6 +25,7 @@ import (
 	"os/signal"
 	"strconv"
 	"syscall"
+	"time"
 
 	secretservice "github.com/envoyproxy/go-control-plane/envoy/service/secret/v3"
 	"github.com/spf13/cobra"
@@ -173,6 +174,7 @@ func (s *RouterServer) Run(ctx context.Context) error {
 	// pod drains — dropping it from the Service endpoints — while /healthz
 	// stays 200 for liveness.
 	readiness := &serverboot.Readiness{}
+	addEgressDNSCheck(s.cfg, readiness, time.Now)
 	go serverboot.StartMetricsServer(ctx, s.cfg.MetricsAddr)
 	go pprofserver.Start(ctx, s.cfg.Pprof)
 	go serverboot.StartHealthServer(ctx, s.cfg.HealthAddr, readiness)

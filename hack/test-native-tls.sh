@@ -14,7 +14,8 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-# Runs the native TLS integration tests against the real Envoy dataplane image.
+# Runs the native TLS and egress DNS integration tests against the real Envoy
+# dataplane image.
 # Needs Docker and Go. Fails if the Envoy binary is missing.
 
 set -o errexit -o nounset -o pipefail
@@ -42,4 +43,4 @@ docker run --rm --platform "linux/${arch}" --network none --cap-drop ALL --read-
   -v "${ROOT}/manifests/ate-install/atenet-egress.yaml:/atenet-egress.yaml:ro" \
   -v "${test_dir}/native-tls.test:/native-tls.test:ro" \
   --entrypoint /native-tls.test "$(cat "${test_dir}/image")" \
-  -test.run '^(TestNativeTLSEnvoy|TestEgressUpstreamSessionPerSNI)$' -test.v -test.timeout 120s
+  -test.run '^(TestNativeTLSEnvoy|TestEgressUpstreamSessionPerSNI|TestEgressDNSRecovery)$' -test.v -test.timeout 600s

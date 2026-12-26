@@ -576,7 +576,7 @@ On the Envoy dataplane, the gateway's `ext-proc` container logs why a request
 was denied:
 
 ```bash
-kubectl -n ate-system logs deployment/atenet-egress -c ext-proc | grep 'egress denied'
+kubectl -n ate-system logs -l app=atenet-egress --prefix --tail=-1 -c ext-proc | grep 'egress denied'
 ```
 
 ### Origins signed by a private CA

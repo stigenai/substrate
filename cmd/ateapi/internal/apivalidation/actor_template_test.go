@@ -24,6 +24,7 @@ import (
 	"go.ate.dev/substrate/api/ateapi/v1"
 	"go.ate.dev/substrate/internal/preview"
 	"go.ate.dev/substrate/internal/resources"
+	"google.golang.org/protobuf/encoding/protojson"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/timestamppb"
 	"k8s.io/apimachinery/pkg/util/validation/field"
@@ -299,6 +300,27 @@ func TestValidateCreateActorTemplateRequest_PreviewRestricted(t *testing.T) {
 		}
 		assertValidateErr(t, ValidateCreateActorTemplateRequest(ctx, gates, req), want)
 	})
+}
+
+func TestValidateCreateActorTemplateRequest_InboundIdentityPreview(t *testing.T) {
+	req := &ateapi.CreateActorTemplateRequest{ActorTemplate: validActorTemplate(func(tmpl *ateapi.ActorTemplate) {
+		tmpl.SnapshotConfig.PreferredFidelity = ateapi.SnapshotFidelity_SNAPSHOT_FIDELITY_VOLUMES
+	})}
+	var volume ateapi.Volume
+	if err := protojson.Unmarshal([]byte(`{
+		"name": "inbound",
+		"systemInfo": {"dataSources": [{"inboundIdentity": {
+			"profile": "inbound-identity-v1",
+			"allowedCallerSpiffeIds": ["spiffe://cluster.local/ns/app/sa/frontend"]
+		}}]}
+	}`), &volume); err != nil {
+		t.Fatal(err)
+	}
+	req.ActorTemplate.Volumes = []*ateapi.Volume{&volume}
+	path := field.NewPath("actor_template", "volumes").Index(0).Child("system_info", "data_sources").Index(0).Child("inbound_identity")
+	assertValidateErr(t, ValidateCreateActorTemplateRequest(context.Background(), previewForTest(t, ""), req),
+		field.ErrorList{field.Forbidden(path, "")})
+	assertValidateErr(t, ValidateCreateActorTemplateRequest(context.Background(), previewForTest(t, "ALL"), req), nil)
 }
 
 func TestValidateCreateActorTemplateRequest_PerTemplateSnapshotLocation(t *testing.T) {

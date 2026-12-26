@@ -382,6 +382,15 @@ new files have no entry: `aws`, `static-worker` and `layerfs-e2e`.
   but no upstream release has it yet.
 - **Remove when:** the stack moves to an upstream tag with ca89b3db24.
 
+### actor-inbound-identity
+
+- **Status:** `candidate`
+- **Upstream files:** `api/ateapi/v1/ateapi.proto`, `internal/preview/preview.go`,
+  and `cmd/ateapi/internal/apivalidation`.
+- **Reason:** specialist actors need a SystemInfo source for public data that
+  lets them verify inbound caller credentials.
+- **Remove when:** upstream adds an equivalent source.
+
 ## Proto fields and migrations
 
 Upstream v1.1.0 took numbers that the fork used on v1.0.1. The fork now uses:
@@ -390,6 +399,7 @@ Upstream v1.1.0 took numbers that the fork used on v1.0.1. The fork now uses:
 |---|---|---|
 | `HttpsRule.path_prefixes`, `HttpsRule.paths` | 5, 6 | 4 is `tls_effects` |
 | `ActorStatus.supervisor_activation`, `supervisor_stop`, `supervisor_stop_node` | 9, 10, 11 | 8 is `external_volumes` |
+| `SystemInfoDataSource.inbound_identity` | 4 | Unused |
 | `atepg` migration `supervisor_termination` | 000005 | 000002 is `csi_drivers` |
 
 Before a new fork release, pick the next free numbers above upstream.

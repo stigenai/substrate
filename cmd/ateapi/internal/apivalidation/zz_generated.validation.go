@@ -6762,6 +6762,90 @@ func Validate_ImageVolumeSource(
 	return errs
 }
 
+// Validate_InboundIdentityDataSource validates an instance of InboundIdentityDataSource according
+// to declarative validation rules in the API schema.
+func Validate_InboundIdentityDataSource(
+	ctx context.Context, op operation.Operation, fldPath *field.Path,
+	obj, oldObj *v1.InboundIdentityDataSource) (errs field.ErrorList) {
+
+	{ // field v1.InboundIdentityDataSource.Profile
+		fn := func(
+			fldPath *field.Path,
+			obj, oldObj *string,
+			oldValueCorrelated bool) (errs field.ErrorList) {
+			// don't revalidate unchanged data
+			if oldValueCorrelated && op.Type == operation.Update {
+				if obj == oldObj || (obj != nil && oldObj != nil && *obj == *oldObj) {
+					return nil
+				}
+			}
+			// call field-attached validations
+			earlyReturn := false
+			if e := validate.RequiredValue(ctx, op, fldPath, obj, oldObj).MarkShortCircuit(); len(e) != 0 {
+				errs = append(errs, e...)
+				earlyReturn = true
+			}
+			if earlyReturn {
+				return // do not proceed
+			}
+			return
+		}
+		oldVal := safe.Field(oldObj,
+			func(oldObj *v1.InboundIdentityDataSource) *string {
+				return &oldObj.Profile
+			})
+		errs = append(errs, fn(fldPath.Child("profile"), &obj.Profile, oldVal, oldObj != nil)...)
+	}
+
+	{ // field v1.InboundIdentityDataSource.AllowedCallerSpiffeIds
+		fn := func(
+			fldPath *field.Path,
+			obj, oldObj []string,
+			oldValueCorrelated bool) (errs field.ErrorList) {
+			// don't revalidate unchanged data
+			if oldValueCorrelated && op.Type == operation.Update {
+				if ateDeepEqual(obj, oldObj) {
+					return nil
+				}
+			}
+			// call field-attached validations
+			earlyReturn := false
+			if e := validate.MaxItems(ctx, op, fldPath, obj, oldObj, 16).MarkShortCircuit(); len(e) != 0 {
+				errs = append(errs, e...)
+				earlyReturn = true
+			}
+			if e := validate.RequiredSlice(ctx, op, fldPath, obj, oldObj).MarkShortCircuit(); len(e) != 0 {
+				errs = append(errs, e...)
+				earlyReturn = true
+			}
+			if earlyReturn {
+				return // do not proceed
+			}
+			if e := validate.MinItems(ctx, op, fldPath, obj, oldObj, 1); len(e) != 0 {
+				errs = append(errs, e...)
+			}
+			if e := validate.EachValSliceVal(ctx, op, fldPath, obj, oldObj, validate.DirectEqual, nil,
+				func(ctx context.Context, op operation.Operation, fldPath *field.Path, obj, oldObj *string) field.ErrorList {
+					return validate.MaxLength(ctx, op, fldPath, obj, oldObj, 2048)
+				}); len(e) != 0 {
+				errs = append(errs, e...)
+			}
+			// lists with set semantics require unique values
+			if e := validate.ValSliceUnique(ctx, op, fldPath, obj, oldObj, validate.DirectEqual); len(e) != 0 {
+				errs = append(errs, e...)
+			}
+			return
+		}
+		oldVal := safe.Field(oldObj,
+			func(oldObj *v1.InboundIdentityDataSource) []string {
+				return oldObj.AllowedCallerSpiffeIds
+			})
+		errs = append(errs, fn(fldPath.Child("allowed_caller_spiffe_ids"), obj.AllowedCallerSpiffeIds, oldVal, oldObj != nil)...)
+	}
+
+	return errs
+}
+
 // Validate_ListActorTemplatesRequest validates an instance of ListActorTemplatesRequest according
 // to declarative validation rules in the API schema.
 func Validate_ListActorTemplatesRequest(
@@ -11516,7 +11600,7 @@ func Validate_SuspendOptions(
 	return errs
 }
 
-var unionMembershipFor_go_ate_dev_substrate_api_ateapi_v1_SystemInfoDataSource_ = validate.NewUnionMembership(validate.NewUnionMember("actor_metadata"), validate.NewUnionMember("trust_bundle"), validate.NewUnionMember("supervisor_bootstrap"))
+var unionMembershipFor_go_ate_dev_substrate_api_ateapi_v1_SystemInfoDataSource_ = validate.NewUnionMembership(validate.NewUnionMember("actor_metadata"), validate.NewUnionMember("trust_bundle"), validate.NewUnionMember("supervisor_bootstrap"), validate.NewUnionMember("inbound_identity"))
 
 // Validate_SystemInfoDataSource validates an instance of SystemInfoDataSource according
 // to declarative validation rules in the API schema.
@@ -11542,6 +11626,12 @@ func Validate_SystemInfoDataSource(
 				return false
 			}
 			return obj.SupervisorBootstrap != nil
+		},
+		func(obj *v1.SystemInfoDataSource) bool {
+			if obj == nil {
+				return false
+			}
+			return obj.InboundIdentity != nil
 		}); len(e) != 0 {
 		errs = append(errs, e...)
 	}
@@ -11634,6 +11724,46 @@ func Validate_SystemInfoDataSource(
 				return oldObj.SupervisorBootstrap
 			})
 		errs = append(errs, fn(fldPath.Child("supervisor_bootstrap"), obj.SupervisorBootstrap, oldVal, oldObj != nil)...)
+	}
+
+	{ // field v1.SystemInfoDataSource.InboundIdentity
+		fn := func(
+			fldPath *field.Path,
+			obj, oldObj *v1.InboundIdentityDataSource,
+			oldValueCorrelated bool) (errs field.ErrorList) {
+			// don't revalidate unchanged data
+			if oldValueCorrelated && op.Type == operation.Update {
+				if ateDeepEqual(obj, oldObj) {
+					return nil
+				}
+			}
+			// call field-attached validations
+			earlyReturn := false
+			if e := validate.IfOption(ctx, op, fldPath, obj, oldObj, "ActorInboundIdentity", false,
+				func(ctx context.Context, op operation.Operation, fldPath *field.Path, obj, oldObj *v1.InboundIdentityDataSource) field.ErrorList {
+					return validate.ForbiddenPointer(ctx, op, fldPath, obj, oldObj)
+				}).MarkShortCircuit(); len(e) != 0 {
+				errs = append(errs, e...)
+				earlyReturn = true
+			}
+			if e := validate.IfOption(ctx, op, fldPath, obj, oldObj, "ActorInboundIdentity", false, validate.OptionalPointer).MarkShortCircuit(); len(e) != 0 {
+				earlyReturn = true
+			}
+			if e := validate.OptionalPointer(ctx, op, fldPath, obj, oldObj).MarkShortCircuit(); len(e) != 0 {
+				earlyReturn = true
+			}
+			if earlyReturn {
+				return // do not proceed
+			}
+			// call the type's validation function
+			errs = append(errs, Validate_InboundIdentityDataSource(ctx, op, fldPath, obj, oldObj)...)
+			return
+		}
+		oldVal := safe.Field(oldObj,
+			func(oldObj *v1.SystemInfoDataSource) *v1.InboundIdentityDataSource {
+				return oldObj.InboundIdentity
+			})
+		errs = append(errs, fn(fldPath.Child("inbound_identity"), obj.InboundIdentity, oldVal, oldObj != nil)...)
 	}
 
 	return errs

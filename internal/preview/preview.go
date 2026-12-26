@@ -66,6 +66,9 @@ type GateInfo struct {
 // Gates should always be named in UpperCamelCase.  Please keep this list
 // sorted alphabetically by value.
 const (
+	// GateActorInboundIdentity controls inbound caller authentication for actors.
+	GateActorInboundIdentity Gate = "ActorInboundIdentity"
+
 	// GateActorIPv6 controls whether IPv6 is added to actor networks.
 	GateActorIPv6 Gate = "ActorIPv6"
 
@@ -96,6 +99,11 @@ const All = "ALL"
 // hack/update/codegen.sh after changing this map to update
 // docs/reference/preview-gates.md.
 var realGates = map[Gate]GateInfo{
+	GateActorInboundIdentity: {
+		IntroducedIn: "v1.1",
+		ClientOptIn:  true,
+		Description:  "Enables the inbound identity source for actor SystemInfo volumes.",
+	},
 	GateActorIPv6: {
 		IntroducedIn: "v1.1",
 		Description: "Adds IPv6 to actor networks on workers whose Pods have an IPv6 address (required on IPv6-only clusters). " +

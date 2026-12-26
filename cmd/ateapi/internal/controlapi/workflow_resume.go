@@ -194,6 +194,19 @@ func validateSupervisorRestore(actor *ateapi.Actor, tmpl *ateapi.ActorTemplate) 
 	return nil
 }
 
+// checkSupervisorActivation refuses to start a protected supervisor that has no
+// activation. Only the golden actor starts without one.
+func checkSupervisorActivation(actor *ateapi.Actor, tmpl *ateapi.ActorTemplate) error {
+	activation, err := supervisorbootstrap.Describe(tmpl)
+	if err != nil {
+		return apierror.FailedPrecondition("ActorTemplate is not a valid protected supervisor: %v", err)
+	}
+	if activation != nil && !supervisorbootstrap.IsGoldenActor(tmpl, actor) && actor.GetStatus().GetSupervisorActivation().GetActivationId() == "" {
+		return fmt.Errorf("protected activation missing")
+	}
+	return nil
+}
+
 // checkSnapshotUpload fails with DataLoss when snapshotToResume records no
 // upload. A local restore also names the snapshot's upload.
 func checkSnapshotUpload(actorRef resources.ActorRef, actor *ateapi.Actor) error {
@@ -809,6 +822,9 @@ func (w *ActorWorkflow) ensureAteletRestored(ctx context.Context, actorRef resou
 
 	// A re-entered resume skips assignWorkerAttempt, which checks this too.
 	if err := checkSnapshotUpload(actorRef, actor); err != nil {
+		return tele, 0, "", err
+	}
+	if err := checkSupervisorActivation(actor, actorTemplate); err != nil {
 		return tele, 0, "", err
 	}
 

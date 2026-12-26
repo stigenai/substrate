@@ -97,7 +97,7 @@ func (h *DNSHealth) Check(ctx context.Context) error {
 		h.observe(success, failure, h.now())
 	}
 	if h.unhealthy {
-		return errors.New("Envoy DNS resolution is failing")
+		return errors.New("DNS resolution in Envoy is failing")
 	}
 	return nil
 }

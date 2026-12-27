@@ -58,7 +58,7 @@ func (s *Server) MintWorkerActorCertificate(ctx context.Context, req *ateapi.Min
 	// Only the assigned worker may mint, via its node's atelet, checked before the
 	// UID so other callers get NotFound. Unlike MintWorkerActorJwt, a SUSPENDED
 	// actor gets NotFound too: it has no worker to bind the certificate to.
-	if err := s.checkActorOnNode(ctx, dbActor, caller.NodeName, "certificate"); err != nil {
+	if err := s.checkActorOnNode(ctx, dbActor, caller.NodeName, "worker-for-actor certificate"); err != nil {
 		return nil, err
 	}
 	// The status must name the requesting worker. A status that names none (a

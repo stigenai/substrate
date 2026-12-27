@@ -15,6 +15,7 @@
 package safefs
 
 import (
+	"errors"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -274,35 +275,47 @@ func TestRemoveAllUnwritableDirs(t *testing.T) {
 
 func TestRemoveContinuesAfterError(t *testing.T) {
 	path := t.TempDir()
-	makeChain(t, path, maxRemoveDepth+1, "d", 3, nil)
-	// Entries on both sides of "d", in name order and in creation order, so
-	// that the read removes some of them after the error.
-	for i := range 3 {
-		mustWrite(t, filepath.Join(path, "tree", "a"+strconv.Itoa(i)))
-		mustWrite(t, filepath.Join(path, "tree", "g"+strconv.Itoa(i)))
+	tree := filepath.Join(path, "tree")
+	// Entries on both sides of "d" and "e", in name order and in creation
+	// order, so that the read removes some of them after an error.
+	for _, n := range []string{"a0", "g0", "d/f", "a1", "g1", "e/f", "a2", "g2"} {
+		mustWrite(t, filepath.Join(tree, n))
 	}
+	// The read order depends on the file system.
+	f, err := os.Open(tree)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	order, err := f.Readdirnames(-1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	first := order[slices.IndexFunc(order, func(n string) bool { return n == "d" || n == "e" })]
 	root := openRoot(t, path)
 	parent, err := root.Open(".")
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer parent.Close()
-	// A closed start directory makes the move at the depth limit fail.
+	// A closed start directory makes each move at the depth limit fail.
 	top, err := root.Open(".")
 	if err != nil {
 		t.Fatal(err)
 	}
 	top.Close()
-	err = remove(root, parent, top, "tree", 0)
-	if err == nil || !strings.Contains(err.Error(), "renameat") {
-		t.Fatalf("remove() = %v, want a renameat error", err)
+	// "d" and "e" are at the depth limit.
+	err = remove(root, parent, top, "tree", maxRemoveDepth-1)
+	var pathErr *fs.PathError
+	if !errors.As(err, &pathErr) || pathErr.Op != "renameat" || pathErr.Path != first {
+		t.Fatalf("remove() = %v, want the renameat error of %q", err, first)
 	}
-	entries, err := os.ReadDir(filepath.Join(path, "tree"))
+	entries, err := os.ReadDir(tree)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(entries) != 1 || entries[0].Name() != "d" {
-		t.Errorf("tree holds %v, want only d", entries)
+	if len(entries) != 2 || entries[0].Name() != "d" || entries[1].Name() != "e" {
+		t.Errorf("tree holds %v, want only d and e", entries)
 	}
 }
 

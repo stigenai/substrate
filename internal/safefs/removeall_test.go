@@ -275,9 +275,10 @@ func TestRemoveAllUnwritableDirs(t *testing.T) {
 func TestRemoveContinuesAfterError(t *testing.T) {
 	path := t.TempDir()
 	makeChain(t, path, maxRemoveDepth+1, "d", 3, nil)
-	// Entries made after the failing one, so that a read in creation order
-	// removes them after the error.
+	// Entries on both sides of "d", in name order and in creation order, so
+	// that the read removes some of them after the error.
 	for i := range 3 {
+		mustWrite(t, filepath.Join(path, "tree", "a"+strconv.Itoa(i)))
 		mustWrite(t, filepath.Join(path, "tree", "g"+strconv.Itoa(i)))
 	}
 	root := openRoot(t, path)

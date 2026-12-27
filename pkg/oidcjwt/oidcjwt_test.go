@@ -277,6 +277,19 @@ func TestVerifyRejectsUnspecifiedOrMissingActorClaims(t *testing.T) {
 			},
 		},
 		{
+			name: "inbound caller token",
+			claims: map[string]any{
+				"iss": ti.server.URL,
+				"sub": "inbound-caller/test-atespace/test-actor",
+				"aud": []string{testAudience},
+				"exp": now.Add(time.Hour).Unix(),
+				"inbound-caller.ate.dev": map[string]string{
+					"atespace": "test-atespace", "actorName": "test-actor", "actorUID": "uid",
+					"activationID": "activation", "caller": "spiffe://example.test/caller",
+				},
+			},
+		},
+		{
 			name: "actor claim is empty object",
 			claims: map[string]any{
 				"iss":           ti.server.URL,

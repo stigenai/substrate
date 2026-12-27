@@ -64,3 +64,8 @@ func Describe(t *ateapi.ActorTemplate) (*ateapi.InboundIdentityDataSource, error
 		return nil, fmt.Errorf("inbound identity requires snapshots without memory")
 	}
 }
+
+// Audience returns the audience for an actor's inbound token.
+func Audience(atespace, name string) string {
+	return "urn:ate:actor-inbound:" + atespace + "/" + name
+}

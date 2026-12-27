@@ -719,7 +719,7 @@ func TestVerifySubstrateClaims(t *testing.T) {
 			c := withClaim("actor.ate.dev", map[string]string{"atespace": "a"})
 			c["worker-for-actor.ate.dev"] = map[string]string{"atespace": "a"}
 			return c
-		}(), "both", nil},
+		}(), "multiple Substrate claims", nil},
 		{"actor and inbound caller", func() map[string]any {
 			c := withClaim("actor.ate.dev", map[string]string{"atespace": "a"})
 			c["inbound-caller.ate.dev"] = map[string]string{"activationID": "activation", "caller": "spiffe://example.test/caller"}

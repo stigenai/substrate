@@ -115,6 +115,10 @@ func (s *signer) jwt(t *testing.T, kind actoridjwt.Kind, aud string, actorUID st
 		// Only a worker-for-actor token is tied to a node.
 		substrate.Node = s.node
 	}
+	if kind == actoridjwt.KindInboundCaller {
+		substrate.ActivationID = "activation"
+		substrate.Caller = "spiffe://example.test/caller"
+	}
 	jwt, err := s.pool.SignJWT(&actoridjwt.Claims{
 		Kind:       kind,
 		Issuer:     s.issuer,
@@ -333,6 +337,7 @@ func TestAuthorize_Refusals(t *testing.T) {
 		{name: "caller's deadline passed during the key fetch", jwt: good, verifier: NewVerifier(s.issuer, s.client), ctx: expired, want: codes.DeadlineExceeded},
 		{name: "both substrate claims", jwt: bothKinds, want: codes.Unauthenticated},
 		{name: "actor's own token", jwt: s.jwt(t, actoridjwt.KindActor, audience, uid), want: codes.PermissionDenied},
+		{name: "inbound caller token", jwt: s.jwt(t, actoridjwt.KindInboundCaller, audience, uid), want: codes.PermissionDenied},
 		{name: "no substrate claim", jwt: s.rawJWT(t, noClaim), want: codes.PermissionDenied},
 		{name: "worker-for-actor kind without claims", jwt: good, verifier: fakeVerifier{claims: &oidcjwt.Claims{SubstrateClaims: oidcjwt.SubstrateClaims{Kind: actoridjwt.KindWorkerForActor}}}, want: codes.Unauthenticated},
 		{name: "claim without the atespace", jwt: s.rawJWTWithout(t, "atespace"), want: codes.Unauthenticated},

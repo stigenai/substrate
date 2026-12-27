@@ -96,6 +96,35 @@ func TestClaimsToWire_RejectsUnspecifiedKind(t *testing.T) {
 	}
 }
 
+func TestClaimsToWireInboundCaller(t *testing.T) {
+	base := Claims{Kind: KindInboundCaller, Substrate: SubstrateClaims{ActivationID: "activation", Caller: "spiffe://example.test/caller"}}
+	wire, err := ClaimsToWire(&base)
+	if err != nil {
+		t.Fatal(err)
+	}
+	kind, claim, ok := wire.Substrate()
+	if !ok || kind != KindInboundCaller || claim.ActivationID != base.Substrate.ActivationID || claim.Caller != base.Substrate.Caller {
+		t.Fatalf("unexpected claim: %v %v %v", kind, claim, ok)
+	}
+	for name, change := range map[string]func(*Claims){
+		"activation":  func(c *Claims) { c.Substrate.ActivationID = "" },
+		"caller":      func(c *Claims) { c.Substrate.Caller = "" },
+		"node":        func(c *Claims) { c.Substrate.Node = "node" },
+		"supervisor":  func(c *Claims) { c.Substrate.Supervisor = &SupervisorClaims{} },
+		"certificate": func(c *Claims) { c.ClientCertificateSHA256 = []byte{1} },
+		"actor":       func(c *Claims) { c.Kind = KindActor },
+		"worker":      func(c *Claims) { c.Kind = KindWorkerForActor },
+	} {
+		t.Run(name, func(t *testing.T) {
+			claims := base
+			change(&claims)
+			if _, err := ClaimsToWire(&claims); err == nil {
+				t.Fatal("ClaimsToWire accepted incompatible claims")
+			}
+		})
+	}
+}
+
 func TestWireClaims_Substrate(t *testing.T) {
 	actor := &WireSubstrateClaims{Atespace: "a", ActorName: "n", ActorUID: "u"}
 	worker := &WireSubstrateClaims{Atespace: "a2", ActorName: "n2", ActorUID: "u2"}

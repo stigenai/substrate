@@ -249,6 +249,10 @@ func (e *env) jwt(t *testing.T, tok token) string {
 	if tok.kind == actoridjwt.KindWorkerForActor {
 		substrate.Node = "node-1"
 	}
+	if tok.kind == actoridjwt.KindInboundCaller {
+		substrate.ActivationID = "activation"
+		substrate.Caller = "spiffe://example.test/caller"
+	}
 	now := time.Now()
 	if tok.exp.IsZero() {
 		tok.exp = now.Add(time.Hour)
@@ -439,6 +443,7 @@ func TestAuthorize_Refusals(t *testing.T) {
 		{name: "wrong audience", jwt: e.jwt(t, token{audience: "other"}), want: codes.Unauthenticated},
 		{name: "issuer unreachable", jwt: e.jwt(t, token{issuer: dead.URL}), edit: func(c *actorauthz.Config) { c.Issuer = dead.URL }, want: codes.Unavailable},
 		{name: "actor's own token", jwt: e.jwt(t, token{kind: actoridjwt.KindActor}), want: codes.PermissionDenied},
+		{name: "inbound caller token", jwt: e.jwt(t, token{kind: actoridjwt.KindInboundCaller}), want: codes.PermissionDenied},
 		{name: "recreated actor", jwt: e.jwt(t, token{uid: "old-uid"}), want: codes.NotFound},
 		{name: "actor gone", fake: &fakeControl{err: status.Error(codes.NotFound, "no such actor")}, want: codes.NotFound},
 		{name: "ate-api-server rejects the actor ref", fake: &fakeControl{err: status.Error(codes.InvalidArgument, "bad name")}, want: codes.Unauthenticated},

@@ -17,6 +17,7 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -161,4 +162,54 @@ func (r *systemInfoVolumeRefresher) refreshInboundTarget(ctx context.Context, ta
 	if err != nil {
 		slog.WarnContext(ctx, "Failed to refresh inbound identity", append(attrs, slog.Any("err", err))...)
 	}
+}
+
+// loadInbound registers the inbound identity volumes that a previous atelet
+// process wrote under actorsDir, so the next refreshInbound renews them. It
+// ignores each file that is not the document of the actor in its path.
+func (r *systemInfoVolumeRefresher) loadInbound(ctx context.Context, actorsDir string) error {
+	entries, err := os.ReadDir(actorsDir)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("while listing actors: %w", err)
+	}
+	for _, entry := range entries {
+		actor := &registeredActor{uid: entry.Name()}
+		paths, err := filepath.Glob(filepath.Join(actorsDir, entry.Name(), "system-info", "*", inboundidentity.FileName))
+		if err != nil {
+			return fmt.Errorf("while listing inbound identity documents: %w", err)
+		}
+		for _, path := range paths {
+			raw, err := os.ReadFile(path)
+			if err != nil {
+				slog.WarnContext(ctx, "Failed to read inbound identity", slog.String("path", path), slog.Any("err", err))
+				continue
+			}
+			// A trust bundle or actor metadata projection can use this path too.
+			doc, err := inboundidentity.ParseDocument(raw)
+			if err != nil || doc.ActorUID != actor.uid {
+				continue
+			}
+			root := filepath.Dir(path)
+			actor.ref = resources.ActorRef{Atespace: doc.Atespace, Name: doc.ActorName}
+			actor.volumes = append(actor.volumes, &systemInfoVolume{
+				Name: filepath.Base(root),
+				Root: root,
+				Spec: &ateletpb.SystemInfoVolumeSource{DataSources: []*ateletpb.SystemInfoDataSource{{
+					InboundIdentity: &ateletpb.InboundIdentityDataSource{Profile: doc.Profile, ActivationId: doc.ActivationID},
+				}}},
+			})
+		}
+		if len(actor.volumes) == 0 {
+			continue
+		}
+		r.mu.Lock()
+		if r.actors[actor.uid] == nil {
+			r.actors[actor.uid] = actor
+		}
+		r.mu.Unlock()
+	}
+	return nil
 }

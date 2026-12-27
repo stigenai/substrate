@@ -16,8 +16,10 @@ package main
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync/atomic"
 	"testing"
 
@@ -265,4 +267,78 @@ func TestInboundIdentityRefreshBeforeBundleSync(t *testing.T) {
 	}
 	go r.run(t.Context())
 	<-refreshed
+}
+
+func inboundDocumentJSON(actorUID string, validUntil int64) string {
+	return fmt.Sprintf(`{"schema_version":"substrate.inbound-identity/v1","profile":"inbound-identity-v1","issuer":"https://example.test","audience":"urn:ate:actor-inbound:team-a/agent-1","atespace":"team-a","actor_name":"agent-1","actor_uid":%q,"activation_id":"activation-1","allowed_callers":["spiffe://example.test/frontend"],"valid_until":%d,"jwks":{"keys":[]}}`, actorUID, validUntil)
+}
+
+func TestInboundIdentityReload(t *testing.T) {
+	const expired = 1
+	for _, tt := range []struct {
+		name  string
+		file  string
+		adopt bool
+	}{
+		{"current document", inboundDocumentJSON("actor-uid", 1<<40), true},
+		{"expired document", inboundDocumentJSON("actor-uid", expired), true},
+		{"document of a different actor", inboundDocumentJSON("other-uid", 1<<40), false},
+		{"trust bundle at the same path", "-----BEGIN CERTIFICATE-----\n", false},
+		{"unknown schema", strings.Replace(inboundDocumentJSON("actor-uid", 1<<40), "identity/v1", "identity/v2", 1), false},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			actorsDir := t.TempDir()
+			v := inboundVolume(filepath.Join(actorsDir, "actor-uid", "system-info", "inbound"), "activation-1")
+			if _, err := v.apply(map[string][]byte{inboundidentity.FileName: []byte(tt.file)}); err != nil {
+				t.Fatal(err)
+			}
+			client := &inboundClient{get: func(req *ateapi.GetActorInboundIdentityRequest) ([]byte, error) {
+				return []byte(req.GetActor().GetAtespace() + "/" + req.GetActor().GetName() + "/" + req.GetActorUid() + "/" + req.GetActivationId()), nil
+			}}
+			r := newSystemInfoVolumeRefresher(nil, nil, withWorkerService(client))
+			if err := r.loadInbound(t.Context(), actorsDir); err != nil {
+				t.Fatal(err)
+			}
+			requireInboundFile(t, v, tt.file)
+			r.refreshInbound(t.Context())
+			want, wantCalls := tt.file, int32(0)
+			if tt.adopt {
+				want, wantCalls = "team-a/agent-1/actor-uid/activation-1", 1
+			}
+			requireInboundFile(t, v, want)
+			if got := client.calls.Load(); got != wantCalls {
+				t.Errorf("made %d calls, want %d", got, wantCalls)
+			}
+		})
+	}
+}
+
+func TestInboundIdentityReloadKeepsRegistration(t *testing.T) {
+	actorsDir := t.TempDir()
+	r := newSystemInfoVolumeRefresher(nil, nil, withWorkerService(&inboundClient{get: returnDocument(inboundDocumentJSON("actor-uid", 1<<40))}))
+	v := inboundVolume(filepath.Join(actorsDir, "actor-uid", "system-info", "inbound"), "activation-2")
+	registered, err := r.Register(t.Context(), "actor-uid", inboundRef, []*systemInfoVolume{v})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := r.loadInbound(t.Context(), actorsDir); err != nil {
+		t.Fatal(err)
+	}
+	if r.actors["actor-uid"] != registered {
+		t.Error("the reload replaced a live registration")
+	}
+}
+
+func TestInboundIdentityReloadActorsDir(t *testing.T) {
+	r := newSystemInfoVolumeRefresher(nil, nil)
+	if err := r.loadInbound(t.Context(), filepath.Join(t.TempDir(), "absent")); err != nil {
+		t.Errorf("loadInbound of an absent directory = %v, want no error", err)
+	}
+	notDir := filepath.Join(t.TempDir(), "file")
+	if err := os.WriteFile(notDir, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.loadInbound(t.Context(), notDir); err == nil {
+		t.Error("loadInbound of an unreadable directory succeeded")
+	}
 }

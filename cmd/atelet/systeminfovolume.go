@@ -85,8 +85,8 @@ type systemInfoVolumeRefresher struct {
 
 	// mu covers actors
 	mu sync.Mutex
-	// TODO(#1372): in memory only; an atelet restart drops the registry until
-	// each actor's next Run/Restore.
+	// TODO(#1372): an atelet restart drops the registry until each actor's
+	// next Run/Restore. Only inbound identity volumes reload, in loadInbound.
 	actors map[string]*registeredActor
 
 	// workerService issues supervisor bootstrap credentials and inbound

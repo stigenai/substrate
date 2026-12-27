@@ -409,6 +409,18 @@ func TestCheckedRootRefusesSymlinkToSeenDir(t *testing.T) {
 	}
 }
 
+func TestRemoveContentsReturnsReadError(t *testing.T) {
+	root := openRoot(t, t.TempDir())
+	f, err := root.Open(".")
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.Close()
+	if err := removeContents(root, f, nil, 1); !errors.Is(err, os.ErrClosed) {
+		t.Fatalf("removeContents() = %v, want %v", err, os.ErrClosed)
+	}
+}
+
 // A read of a changing directory can miss an entry, as this read does for the
 // name that was read before the removal.
 func TestRemoveContentsReadsAgain(t *testing.T) {

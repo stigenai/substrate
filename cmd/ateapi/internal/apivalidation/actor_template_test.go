@@ -336,20 +336,17 @@ func TestValidateCreateActorTemplateRequest_InboundIdentityPreview(t *testing.T)
 		}},
 		{"second source", func(_ *ateapi.ActorTemplate, volume *ateapi.SystemInfoVolumeSource) {
 			volume.DataSources = append(volume.DataSources, &ateapi.SystemInfoDataSource{
-				ActorMetadata: &ateapi.ActorMetadataDataSource{},
+				ActorMetadata: &ateapi.ActorMetadataDataSource{Items: []*ateapi.ActorMetadataItem{
+					{Field: ateapi.ActorMetadataField_ACTOR_METADATA_FIELD_NAME, Path: "actor-name"},
+				}},
 			})
 		}},
 	} {
 		t.Run(row.name, func(t *testing.T) {
 			invalid := proto.CloneOf(req)
 			row.change(invalid.ActorTemplate, invalid.ActorTemplate.Volumes[0].SystemInfo)
-			errs := ValidateCreateActorTemplateRequest(t.Context(), previewForTest(t, "ALL"), invalid)
-			for _, err := range errs {
-				if err.Type == field.ErrorTypeInvalid && err.Field == "actor_template" && err.BadValue == "inbound identity" {
-					return
-				}
-			}
-			t.Fatalf("expected inbound identity validation error, got %v", errs)
+			assertValidateErr(t, ValidateCreateActorTemplateRequest(t.Context(), previewForTest(t, "ALL"), invalid),
+				field.ErrorList{field.Invalid(field.NewPath("actor_template"), "inbound identity", "")})
 		})
 	}
 	callers := volume.SystemInfo.DataSources[0].InboundIdentity

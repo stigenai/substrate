@@ -333,6 +333,13 @@ func TestInboundActivationNotRecorded(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			ctx := context.Background()
 			w, atelet, ref, actor := newInboundWorkflow(t, tc.actorName)
+			actor, err := w.store.UpdateActor(ctx, ref, store.PreconditionFrom(actor), func(a *ateapi.Actor) error {
+				a.Status.InboundActivation = &ateapi.InboundActivation{ActivationId: inboundActivationID, TemplateUid: inboundTemplateUID}
+				return nil
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
 			assigned, _, err := w.assignWorkerAttempt(ctx, ref, actor, tc.template, store.Precondition{})
 			if err != nil {
 				t.Fatal(err)
@@ -410,6 +417,17 @@ func TestInboundWorkloadSpecWithoutActivation(t *testing.T) {
 	}
 	if got := spec.GetVolumes()[0].GetSystemInfo().GetDataSources()[0].GetInboundIdentity(); got == nil || got.GetActivationId() != "" {
 		t.Fatalf("projected source = %v, want an empty activation ID", got)
+	}
+	actor.Metadata.Name = inboundTemplateUID
+	actor.Status = &ateapi.ActorStatus{
+		InboundActivation: &ateapi.InboundActivation{ActivationId: inboundActivationID, TemplateUid: inboundTemplateUID},
+	}
+	spec, err = workloadSpecFromActorTemplate(inboundTemplate(), actor, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := spec.GetVolumes()[0].GetSystemInfo().GetDataSources()[0].GetInboundIdentity(); got == nil || got.GetActivationId() != "" {
+		t.Fatalf("golden actor projected source = %v, want an empty activation ID", got)
 	}
 }
 

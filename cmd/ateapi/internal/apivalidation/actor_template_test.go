@@ -321,6 +321,37 @@ func TestValidateCreateActorTemplateRequest_InboundIdentityPreview(t *testing.T)
 	assertValidateErr(t, ValidateCreateActorTemplateRequest(context.Background(), previewForTest(t, ""), req),
 		field.ErrorList{field.Forbidden(path, "")})
 	assertValidateErr(t, ValidateCreateActorTemplateRequest(context.Background(), previewForTest(t, "ALL"), req), nil)
+	for _, row := range []struct {
+		name   string
+		change func(*ateapi.ActorTemplate, *ateapi.SystemInfoVolumeSource)
+	}{
+		{"unsupported profile", func(_ *ateapi.ActorTemplate, volume *ateapi.SystemInfoVolumeSource) {
+			volume.DataSources[0].InboundIdentity.Profile = "unsupported"
+		}},
+		{"non-SPIFFE caller", func(_ *ateapi.ActorTemplate, volume *ateapi.SystemInfoVolumeSource) {
+			volume.DataSources[0].InboundIdentity.AllowedCallerSpiffeIds = []string{"https://example.test/caller"}
+		}},
+		{"memory fidelity", func(template *ateapi.ActorTemplate, _ *ateapi.SystemInfoVolumeSource) {
+			template.SnapshotConfig.PreferredFidelity = ateapi.SnapshotFidelity_SNAPSHOT_FIDELITY_MEMORY
+		}},
+		{"second source", func(_ *ateapi.ActorTemplate, volume *ateapi.SystemInfoVolumeSource) {
+			volume.DataSources = append(volume.DataSources, &ateapi.SystemInfoDataSource{
+				ActorMetadata: &ateapi.ActorMetadataDataSource{},
+			})
+		}},
+	} {
+		t.Run(row.name, func(t *testing.T) {
+			invalid := proto.CloneOf(req)
+			row.change(invalid.ActorTemplate, invalid.ActorTemplate.Volumes[0].SystemInfo)
+			errs := ValidateCreateActorTemplateRequest(t.Context(), previewForTest(t, "ALL"), invalid)
+			for _, err := range errs {
+				if err.Type == field.ErrorTypeInvalid && err.Field == "actor_template" && err.BadValue == "inbound identity" {
+					return
+				}
+			}
+			t.Fatalf("expected inbound identity validation error, got %v", errs)
+		})
+	}
 	callers := volume.SystemInfo.DataSources[0].InboundIdentity
 	t.Run("duplicate callers", func(t *testing.T) {
 		caller := callers.AllowedCallerSpiffeIds[0]

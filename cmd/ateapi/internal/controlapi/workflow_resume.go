@@ -30,6 +30,7 @@ import (
 	"go.ate.dev/substrate/internal/apierror"
 	"go.ate.dev/substrate/internal/ateattr"
 	"go.ate.dev/substrate/internal/hardware"
+	"go.ate.dev/substrate/internal/inboundidentity"
 	"go.ate.dev/substrate/internal/preview"
 	"go.ate.dev/substrate/internal/proto/ateletpb"
 	"go.ate.dev/substrate/internal/resources"
@@ -172,24 +173,30 @@ func (w *ActorWorkflow) loadActorForResume(ctx context.Context, actorRef resourc
 	if err != nil {
 		return nil, nil, err
 	}
-	if err := validateSupervisorRestore(actor, actorTemplate); err != nil {
+	if err := validateProtectedRestore(actor, actorTemplate); err != nil {
 		return nil, nil, err
 	}
 	return actor, actorTemplate, nil
 }
 
-// validateSupervisorRestore refuses to restore process memory for a protected
-// supervisor: that memory can hold a credential an earlier activation read.
-func validateSupervisorRestore(actor *ateapi.Actor, tmpl *ateapi.ActorTemplate) error {
+// validateProtectedRestore refuses process memory that can hold an earlier activation's credential.
+func validateProtectedRestore(actor *ateapi.Actor, tmpl *ateapi.ActorTemplate) error {
 	activation, err := supervisorbootstrap.Describe(tmpl)
 	if err != nil {
 		return apierror.FailedPrecondition("ActorTemplate is not a valid protected supervisor: %v", err)
 	}
-	if activation == nil {
+	inbound, err := inboundidentity.Describe(tmpl)
+	if err != nil {
+		return apierror.FailedPrecondition("ActorTemplate has invalid inbound identity: %v", err)
+	}
+	if activation == nil && inbound == nil {
 		return nil
 	}
 	if snap := snapshotToResume(actor.GetStatus()); snap.GetFidelity() == ateapi.SnapshotFidelity_SNAPSHOT_FIDELITY_MEMORY && !templateReplaced(snap, tmpl) {
-		return apierror.FailedPrecondition("protected supervisor cannot restore a memory snapshot")
+		if activation != nil {
+			return apierror.FailedPrecondition("protected supervisor cannot restore a memory snapshot")
+		}
+		return apierror.FailedPrecondition("inbound identity cannot restore a memory snapshot")
 	}
 	return nil
 }

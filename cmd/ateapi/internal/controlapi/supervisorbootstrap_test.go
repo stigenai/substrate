@@ -150,8 +150,17 @@ func TestSupervisorWorkloadNeedsActivation(t *testing.T) {
 	}
 }
 
-func TestValidateSupervisorRestore(t *testing.T) {
+func TestValidateProtectedRestore(t *testing.T) {
 	template := supervisorbootstraptest.Template()
+	inbound := &ateapi.ActorTemplate{
+		Metadata:       &ateapi.ResourceMetadata{Uid: template.GetMetadata().GetUid()},
+		SnapshotConfig: &ateapi.SnapshotConfig{PreferredFidelity: ateapi.SnapshotFidelity_SNAPSHOT_FIDELITY_VOLUMES},
+		Volumes: []*ateapi.Volume{{SystemInfo: &ateapi.SystemInfoVolumeSource{
+			DataSources: []*ateapi.SystemInfoDataSource{{InboundIdentity: &ateapi.InboundIdentityDataSource{
+				Profile: "inbound-identity-v1", AllowedCallerSpiffeIds: []string{"spiffe://example.test/ns/app/sa/frontend"},
+			}}},
+		}}},
+	}
 	snapshot := func(fidelity ateapi.SnapshotFidelity, templateUID string) *ateapi.Snapshot {
 		return &ateapi.Snapshot{Uuid: "snap-1", Generation: 1, Owner: ateapi.SnapshotOwner_SNAPSHOT_OWNER_ACTOR, Fidelity: fidelity, ActorTemplateUid: templateUID, Locality: "node-1"}
 	}
@@ -166,12 +175,15 @@ func TestValidateSupervisorRestore(t *testing.T) {
 		"unstamped memory snapshot":      {snaps: []*ateapi.Snapshot{snapshot(ateapi.SnapshotFidelity_SNAPSHOT_FIDELITY_MEMORY, "")}, tmpl: template, wantErr: true},
 		"memory under replaced template": {snaps: []*ateapi.Snapshot{snapshot(ateapi.SnapshotFidelity_SNAPSHOT_FIDELITY_MEMORY, "00000000-0000-4000-8000-000000000000")}, tmpl: template},
 		"ordinary template":              {snaps: []*ateapi.Snapshot{snapshot(ateapi.SnapshotFidelity_SNAPSHOT_FIDELITY_MEMORY, "")}, tmpl: &ateapi.ActorTemplate{}},
+		"inbound memory":                 {snaps: []*ateapi.Snapshot{snapshot(ateapi.SnapshotFidelity_SNAPSHOT_FIDELITY_MEMORY, inbound.Metadata.Uid)}, tmpl: inbound, wantErr: true},
+		"inbound rootfs":                 {snaps: []*ateapi.Snapshot{snapshot(ateapi.SnapshotFidelity_SNAPSHOT_FIDELITY_ROOTFS, inbound.Metadata.Uid)}, tmpl: inbound},
+		"inbound volumes":                {snaps: []*ateapi.Snapshot{snapshot(ateapi.SnapshotFidelity_SNAPSHOT_FIDELITY_VOLUMES, inbound.Metadata.Uid)}, tmpl: inbound},
 	} {
 		t.Run(name, func(t *testing.T) {
 			actor := &ateapi.Actor{Status: &ateapi.ActorStatus{State: ateapi.ActorState_ACTOR_STATE_SUSPENDED, Snapshots: tc.snaps}}
-			err := validateSupervisorRestore(actor, tc.tmpl)
+			err := validateProtectedRestore(actor, tc.tmpl)
 			if gotErr := err != nil; gotErr != tc.wantErr {
-				t.Fatalf("validateSupervisorRestore() = %v, want error %t", err, tc.wantErr)
+				t.Fatalf("validateProtectedRestore() = %v, want error %t", err, tc.wantErr)
 			}
 			if err != nil && apierror.Code(err) != codes.FailedPrecondition {
 				t.Fatalf("code = %v, want FailedPrecondition", apierror.Code(err))

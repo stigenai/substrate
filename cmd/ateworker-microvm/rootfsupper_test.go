@@ -23,6 +23,7 @@ import (
 	"testing"
 
 	"go.ate.dev/substrate/internal/tarutil"
+	"golang.org/x/sys/unix"
 
 	"go.ate.dev/substrate/internal/proto/ateworkerpb"
 )
@@ -141,6 +142,59 @@ func TestStageRootfsUpper(t *testing.T) {
 			t.Errorf("stale content survived staging from a snapshot (stat err = %v), want it wiped", err)
 		}
 	})
+}
+
+// The guest root writes the upper dir, so it can make the tree deeper than the
+// descriptor limit of the process. This test must not call t.Parallel.
+func TestResetRootfsUpperDirDeepTree(t *testing.T) {
+	dirs := &ateworkerpb.ActorDirs{RootDir: t.TempDir()}
+	upper := filepath.Join(rootfsUpperDir(dirs), "app_ovl", "fs")
+	if err := os.MkdirAll(upper, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	dir, err := os.OpenRoot(upper)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Make one level at a time, so no path is longer than PATH_MAX.
+	for range 1500 {
+		if err := dir.Mkdir("d", 0o755); err != nil {
+			t.Fatal(err)
+		}
+		child, err := dir.OpenRoot("d")
+		if err != nil {
+			t.Fatal(err)
+		}
+		dir.Close()
+		dir = child
+	}
+	dir.Close()
+
+	var old unix.Rlimit
+	if err := unix.Getrlimit(unix.RLIMIT_NOFILE, &old); err != nil {
+		t.Fatal(err)
+	}
+	low := old
+	low.Cur = 256
+	if err := unix.Setrlimit(unix.RLIMIT_NOFILE, &low); err != nil {
+		t.Fatal(err)
+	}
+	// Runs before the cleanup of t.TempDir, which needs the descriptors.
+	t.Cleanup(func() {
+		if err := unix.Setrlimit(unix.RLIMIT_NOFILE, &old); err != nil {
+			t.Error(err)
+		}
+	})
+
+	if err := resetRootfsUpperDir(dirs); err != nil {
+		t.Fatalf("resetRootfsUpperDir: %v", err)
+	}
+	if fi, err := os.Stat(rootfsUpperDir(dirs)); err != nil || fi.Mode().Perm() != 0o700 {
+		t.Errorf("upper dir: Stat = %v, %v; want mode 0700", fi, err)
+	}
+	if entries, err := os.ReadDir(rootfsUpperDir(dirs)); err != nil || len(entries) != 0 {
+		t.Errorf("upper dir: ReadDir = %v, %v; want an empty directory", entries, err)
+	}
 }
 
 // The snapshot is untrusted, so it must not decide any directory above the

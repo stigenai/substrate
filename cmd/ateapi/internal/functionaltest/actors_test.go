@@ -22,6 +22,8 @@ import (
 	"crypto/x509/pkix"
 	"encoding/base64"
 	"encoding/json"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -32,6 +34,8 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/encoding/protojson"
+	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/testing/protocmp"
 
 	"go.ate.dev/substrate/api/ateapi/v1"
@@ -40,6 +44,7 @@ import (
 	"go.ate.dev/substrate/internal/preview"
 	"go.ate.dev/substrate/internal/proto/ateletpb"
 	"go.ate.dev/substrate/internal/resources"
+	"go.ate.dev/substrate/pkg/inboundidentity"
 )
 
 // certificateSigningRequest is a valid CSR, for minting certificates.
@@ -4257,4 +4262,356 @@ func TestSuspendAndResumeActor_RequiredCapabilities(t *testing.T) {
 		t.Errorf("resumed actor (-want +got):\n%s", diff)
 	}
 	assertCalls(t, rec, harness.AteletRestore)
+}
+
+// withInboundIdentity makes the template accept callers, by SPIFFE ID, on its
+// actors' inbound API.
+func withInboundIdentity(callers ...string) harness.TemplateOption {
+	return func(tmpl *ateapi.ActorTemplate) {
+		tmpl.Volumes = append(tmpl.Volumes, &ateapi.Volume{Name: "inbound-identity", SystemInfo: &ateapi.SystemInfoVolumeSource{
+			DataSources: []*ateapi.SystemInfoDataSource{{InboundIdentity: &ateapi.InboundIdentityDataSource{
+				Profile: "inbound-identity-v1", AllowedCallerSpiffeIds: callers,
+			}}},
+		}})
+		c := tmpl.Containers[0]
+		c.VolumeMounts = append(c.VolumeMounts, &ateapi.VolumeMount{Name: "inbound-identity", MountPath: "/run/ate-inbound-identity"})
+		if tmpl.SnapshotConfig == nil {
+			tmpl.SnapshotConfig = &ateapi.SnapshotConfig{}
+		}
+		tmpl.SnapshotConfig.PreferredFidelity = ateapi.SnapshotFidelity_SNAPSHOT_FIDELITY_VOLUMES
+	}
+}
+
+// inboundHarness starts ate-api with one worker on node a, and an actor
+// running from a template that accepts alice and has no golden snapshot.
+func inboundHarness(t *testing.T) (*harness.Harness, *harness.WorkerPool, *ateapi.Actor) {
+	t.Helper()
+	h := harness.New(t, harness.WithPreviewClient())
+	as := h.CreateAtespace("team-a")
+	pool := h.CreateWorkerPool("pool1", nil)
+	h.AddWorker(pool, h.Node("a"))
+	return h, pool, h.RunningActor(as, createInboundTemplate(t, h, as, pool, "alice"))
+}
+
+// createInboundTemplate creates a template that accepts the client called
+// caller. It has no golden snapshot, so it needs no worker.
+func createInboundTemplate(t *testing.T, h *harness.Harness, as string, pool *harness.WorkerPool, caller string) *ateapi.ActorTemplate {
+	t.Helper()
+	tmpl := templateSpec(as, "tmpl-inbound")
+	tmpl.WorkerSelector = &ateapi.Selector{MatchLabels: pool.Labels}
+	tmpl.SnapshotConfig = &ateapi.SnapshotConfig{GoldenSnapshotConfig: &ateapi.GoldenSnapshotConfig{Mode: ateapi.GoldenSnapshotMode_GOLDEN_SNAPSHOT_MODE_DISABLED}}
+	withInboundIdentity(harness.ClientID(caller))(tmpl)
+	created, err := h.Control.CreateActorTemplate(t.Context(), &ateapi.CreateActorTemplateRequest{ActorTemplate: tmpl})
+	if err != nil {
+		t.Fatalf("CreateActorTemplate: %v", err)
+	}
+	return created
+}
+
+// viewerOf makes the client called name a viewer of actor's atespace, waits
+// until it can Get actor, and returns it. A later refusal then does not come
+// from a grant that is not applied yet.
+func viewerOf(t *testing.T, h *harness.Harness, name string, actor *ateapi.Actor) ateapi.ControlClient {
+	t.Helper()
+	setAtespaceBinding(t, h, &ateapi.ObjectRef{Name: actor.GetMetadata().GetAtespace()}, "viewer", harness.Member(name))
+	client := h.ClientAs(name)
+	eventuallyAllowed(t, h, "GetActor", codes.OK, func() error {
+		_, err := client.GetActor(t.Context(), &ateapi.GetActorRequest{Actor: harness.ActorRef(actor)})
+		return err
+	})
+	return client
+}
+
+func mintInboundRequest(actor *ateapi.Actor) *ateapi.MintActorInboundJwtRequest {
+	return &ateapi.MintActorInboundJwtRequest{Actor: harness.ActorRef(actor), ActorUid: actor.GetMetadata().GetUid()}
+}
+
+func mintInbound(t *testing.T, client ateapi.ControlClient, actor *ateapi.Actor) string {
+	t.Helper()
+	resp, err := client.MintActorInboundJwt(t.Context(), mintInboundRequest(actor))
+	if err != nil {
+		t.Fatalf("MintActorInboundJwt: %v", err)
+	}
+	return resp.GetInboundJwt()
+}
+
+// inboundDocument gets the actor's verification document, as the atelet of
+// node a, and returns the path of a file that holds it.
+func inboundDocument(t *testing.T, h *harness.Harness, actor *ateapi.Actor) string {
+	t.Helper()
+	resp, err := h.Node("a").WorkerService().GetActorInboundIdentity(t.Context(), inboundDocumentRequest(actor))
+	if err != nil {
+		t.Fatalf("GetActorInboundIdentity: %v", err)
+	}
+	path := filepath.Join(t.TempDir(), "inbound.json")
+	if err := os.WriteFile(path, resp.GetDocument(), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+func inboundDocumentRequest(actor *ateapi.Actor) *ateapi.GetActorInboundIdentityRequest {
+	return &ateapi.GetActorInboundIdentityRequest{
+		Actor: harness.ActorRef(actor), ActorUid: actor.GetMetadata().GetUid(),
+		ActivationId: actor.GetStatus().GetInboundActivation().GetActivationId(),
+	}
+}
+
+// suspendAndResume suspends actor synchronously and resumes it.
+func suspendAndResume(t *testing.T, h *harness.Harness, actor *ateapi.Actor) *ateapi.Actor {
+	t.Helper()
+	ref := harness.ActorRef(actor)
+	if _, err := h.Control.SuspendActor(t.Context(), &ateapi.SuspendActorRequest{
+		Actor:   ref,
+		Options: &ateapi.SuspendOptions{Mode: ateapi.DurabilityMode_DURABILITY_MODE_SYNCHRONOUS},
+	}); err != nil {
+		t.Fatalf("SuspendActor: %v", err)
+	}
+	resp, err := h.ResumeActorWithRetries(t.Context(), &ateapi.ResumeActorRequest{Actor: ref})
+	if err != nil {
+		t.Fatalf("ResumeActor: %v", err)
+	}
+	return resp.GetActor()
+}
+
+// A listed caller with the viewer role mints an inbound token for a running
+// actor whose template has a golden snapshot. The document that the atelet of
+// the actor's node gets accepts the token and names that caller.
+func TestMintActorInboundJwt(t *testing.T) {
+	t.Parallel()
+	h := harness.New(t, harness.WithPreviewClient())
+	as := h.CreateAtespace("team-a")
+	pool := h.CreateWorkerPool("pool1", nil)
+	h.AddWorker(pool, h.Node("a"))
+	actor := h.RunningActor(as, h.NewTemplate(as, pool, withInboundIdentity(harness.ClientID("alice"))))
+
+	token := mintInbound(t, viewerOf(t, h, "alice", actor), actor)
+
+	caller, err := inboundidentity.Verify(t.Context(), inboundDocument(t, h, actor), token, time.Now())
+	if err != nil {
+		t.Fatalf("Verify: %v", err)
+	}
+	if want := harness.ClientID("alice"); caller.SPIFFEID != want {
+		t.Errorf("verified caller = %q, want %q", caller.SPIFFEID, want)
+	}
+}
+
+// After a suspend and a resume, the actor's new document accepts a new token
+// and refuses the token minted before the suspend. The atelet can no longer
+// get the document of the old activation (FAILED_PRECONDITION).
+func TestMintActorInboundJwt_AfterResume(t *testing.T) {
+	t.Parallel()
+	h, _, before := inboundHarness(t)
+	alice := viewerOf(t, h, "alice", before)
+	oldToken := mintInbound(t, alice, before)
+
+	after := suspendAndResume(t, h, before)
+
+	document := inboundDocument(t, h, after)
+	if _, err := inboundidentity.Verify(t.Context(), document, mintInbound(t, alice, after), time.Now()); err != nil {
+		t.Errorf("Verify of a token minted after the resume: %v", err)
+	}
+	if _, err := inboundidentity.Verify(t.Context(), document, oldToken, time.Now()); err == nil {
+		t.Error("Verify accepts a token minted before the suspend")
+	}
+	_, err := h.Node("a").WorkerService().GetActorInboundIdentity(t.Context(), inboundDocumentRequest(before))
+	if status.Code(err) != codes.FailedPrecondition {
+		t.Errorf("GetActorInboundIdentity of the old activation = %v, want FailedPrecondition", err)
+	}
+}
+
+// Minting an inbound token for a suspended actor fails with
+// FAILED_PRECONDITION, for a caller that could mint before the suspend.
+func TestMintActorInboundJwt_Suspended(t *testing.T) {
+	t.Parallel()
+	h, _, actor := inboundHarness(t)
+	alice := viewerOf(t, h, "alice", actor)
+	mintInbound(t, alice, actor)
+	if _, err := h.Control.SuspendActor(t.Context(), &ateapi.SuspendActorRequest{Actor: harness.ActorRef(actor)}); err != nil {
+		t.Fatalf("SuspendActor: %v", err)
+	}
+
+	if _, err := alice.MintActorInboundJwt(t.Context(), mintInboundRequest(actor)); status.Code(err) != codes.FailedPrecondition {
+		t.Errorf("MintActorInboundJwt of a suspended actor = %v, want FailedPrecondition", err)
+	}
+}
+
+// The template, the actor, and the Run and Restore requests that atelet
+// receives do not hold the signature of an inbound token, for a token minted
+// before a suspend and one minted after the resume.
+func TestMintActorInboundJwt_NoSecretAtRest(t *testing.T) {
+	t.Parallel()
+	h, pool, first := inboundHarness(t)
+	alice := viewerOf(t, h, "alice", first)
+	h.AddWorker(pool, h.Node("a"))
+	rec := h.Node("a").Atelet.RecordCalls()
+
+	actor := h.NewActor(first.GetMetadata().GetAtespace(), &ateapi.ActorTemplate{Metadata: &ateapi.ResourceMetadata{
+		Atespace: first.GetActorTemplate().GetAtespace(), Name: first.GetActorTemplate().GetName(),
+	}})
+	resp, err := h.ResumeActorWithRetries(t.Context(), &ateapi.ResumeActorRequest{Actor: harness.ActorRef(actor)})
+	if err != nil {
+		t.Fatalf("ResumeActor: %v", err)
+	}
+	tokens := []string{mintInbound(t, alice, resp.GetActor())}
+	tokens = append(tokens, mintInbound(t, alice, suspendAndResume(t, h, actor)))
+
+	tmpl, err := h.Control.GetActorTemplate(t.Context(), &ateapi.GetActorTemplateRequest{ActorTemplate: actor.GetActorTemplate()})
+	if err != nil {
+		t.Fatalf("GetActorTemplate: %v", err)
+	}
+	messages := map[string]proto.Message{"template": tmpl, "actor": h.GetActor(harness.ActorRef(actor))}
+	for _, call := range rec.Calls() {
+		switch req := call.Request.(type) {
+		case *ateletpb.RunRequest:
+			messages["Run request"] = req
+		case *ateletpb.RestoreRequest:
+			messages["Restore request"] = req
+		}
+	}
+	if len(messages) != 4 {
+		t.Fatalf("checked %d messages, want the template, the actor, a Run and a Restore", len(messages))
+	}
+	for name, message := range messages {
+		raw, err := protojson.Marshal(message)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, token := range tokens {
+			// The signature is a part of the token, so this also finds a full token.
+			if signature := token[strings.LastIndex(token, ".")+1:]; signature == "" || strings.Contains(string(raw), signature) {
+				t.Errorf("%s holds an inbound token signature", name)
+			}
+		}
+	}
+}
+
+// A client that does not opt in to preview features cannot mint an inbound
+// token: it fails with FAILED_PRECONDITION, and the message names the preview
+// header.
+func TestMintActorInboundJwt_WithoutPreview(t *testing.T) {
+	t.Parallel()
+	h, _, actor := inboundHarness(t)
+
+	_, err := h.ControlWithoutPreview().MintActorInboundJwt(t.Context(), mintInboundRequest(actor))
+	if status.Code(err) != codes.FailedPrecondition || !strings.Contains(status.Convert(err).Message(), preview.Header) {
+		t.Errorf("MintActorInboundJwt without the opt-in = %v, want FailedPrecondition that names %s", err, preview.Header)
+	}
+}
+
+// While an old and a new signing key are both present, the actor's document
+// accepts tokens from both. After the old key is removed, a new document
+// accepts the token of the new key and refuses the token of the old key.
+func TestMintActorInboundJwt_AfterKeyRotation(t *testing.T) {
+	t.Parallel()
+	h, _, actor := inboundHarness(t)
+	alice := viewerOf(t, h, "alice", actor)
+
+	oldToken := mintInbound(t, alice, actor)
+	removeOldKey := h.RotateActorJWTKey()
+	newToken := mintInbound(t, alice, actor)
+	document := inboundDocument(t, h, actor)
+	for name, token := range map[string]string{"old": oldToken, "new": newToken} {
+		if _, err := inboundidentity.Verify(t.Context(), document, token, time.Now()); err != nil {
+			t.Errorf("Verify of the %s key's token before the removal: %v", name, err)
+		}
+	}
+
+	removeOldKey()
+
+	document = inboundDocument(t, h, actor)
+	if _, err := inboundidentity.Verify(t.Context(), document, newToken, time.Now()); err != nil {
+		t.Errorf("Verify of the new key's token after the removal: %v", err)
+	}
+	if _, err := inboundidentity.Verify(t.Context(), document, oldToken, time.Now()); err == nil {
+		t.Error("Verify accepts a token of the removed key")
+	}
+}
+
+// Minting an inbound token as a listed caller that has no role in the actor's
+// atespace fails with PERMISSION_DENIED.
+func TestMintActorInboundJwt_NoRole(t *testing.T) {
+	t.Parallel()
+	h, _, actor := inboundHarness(t)
+
+	if _, err := h.ClientAs("alice").MintActorInboundJwt(t.Context(), mintInboundRequest(actor)); status.Code(err) != codes.PermissionDenied {
+		t.Errorf("MintActorInboundJwt with no role = %v, want PermissionDenied", err)
+	}
+}
+
+// Minting an inbound token as a viewer that the template does not list fails
+// with PERMISSION_DENIED.
+func TestMintActorInboundJwt_UnlistedCaller(t *testing.T) {
+	t.Parallel()
+	h, _, actor := inboundHarness(t)
+	bob := viewerOf(t, h, "bob", actor)
+
+	if _, err := bob.MintActorInboundJwt(t.Context(), mintInboundRequest(actor)); status.Code(err) != codes.PermissionDenied {
+		t.Errorf("MintActorInboundJwt as an unlisted viewer = %v, want PermissionDenied", err)
+	}
+}
+
+// Minting an inbound token as a listed caller that is a viewer only of a
+// different atespace fails with PERMISSION_DENIED.
+func TestMintActorInboundJwt_OtherAtespaceRole(t *testing.T) {
+	t.Parallel()
+	h, pool, actor := inboundHarness(t)
+	other := h.CreateAtespace("team-b")
+	alice := viewerOf(t, h, "alice", h.NewActor(other, createInboundTemplate(t, h, other, pool, "alice")))
+
+	if _, err := alice.MintActorInboundJwt(t.Context(), mintInboundRequest(actor)); status.Code(err) != codes.PermissionDenied {
+		t.Errorf("MintActorInboundJwt with a role in a different atespace = %v, want PermissionDenied", err)
+	}
+}
+
+// Minting an inbound token with a UID that is not the actor's fails with
+// ABORTED.
+func TestMintActorInboundJwt_WrongUID(t *testing.T) {
+	t.Parallel()
+	h, _, actor := inboundHarness(t)
+	alice := viewerOf(t, h, "alice", actor)
+	req := mintInboundRequest(actor)
+	req.ActorUid = foreignUID
+
+	if _, err := alice.MintActorInboundJwt(t.Context(), req); status.Code(err) != codes.Aborted {
+		t.Errorf("MintActorInboundJwt with a wrong UID = %v, want Aborted", err)
+	}
+}
+
+// Minting an inbound token for an actor whose template has no inbound
+// identity source fails with FAILED_PRECONDITION.
+func TestMintActorInboundJwt_NoSource(t *testing.T) {
+	t.Parallel()
+	h := harness.New(t, harness.WithPreviewClient())
+	as := h.CreateAtespace("team-a")
+	pool := h.CreateWorkerPool("pool1", nil)
+	h.AddWorker(pool, h.Node("a"))
+	actor := h.RunningActor(as, h.NewTemplate(as, pool))
+	alice := viewerOf(t, h, "alice", actor)
+
+	if _, err := alice.MintActorInboundJwt(t.Context(), mintInboundRequest(actor)); status.Code(err) != codes.FailedPrecondition {
+		t.Errorf("MintActorInboundJwt with no source = %v, want FailedPrecondition", err)
+	}
+}
+
+// An actor keeps running while its template is deleted and created again
+// under the same name with a new caller. Minting an inbound token as that
+// caller fails with FAILED_PRECONDITION, and the message says that the
+// activation predates the template.
+func TestMintActorInboundJwt_TemplateRecreated(t *testing.T) {
+	t.Parallel()
+	h, pool, actor := inboundHarness(t)
+	if _, err := h.Control.DeleteActorTemplate(t.Context(), &ateapi.DeleteActorTemplateRequest{ActorTemplate: actor.GetActorTemplate()}); err != nil {
+		t.Fatalf("DeleteActorTemplate: %v", err)
+	}
+	createInboundTemplate(t, h, actor.GetMetadata().GetAtespace(), pool, "bob")
+	bob := viewerOf(t, h, "bob", actor)
+	if got := h.GetActor(harness.ActorRef(actor)).GetStatus().GetState(); got != ateapi.ActorState_ACTOR_STATE_RUNNING {
+		t.Fatalf("actor is %v after its template was replaced, want RUNNING", got)
+	}
+
+	_, err := bob.MintActorInboundJwt(t.Context(), mintInboundRequest(actor))
+	if status.Code(err) != codes.FailedPrecondition || !strings.Contains(status.Convert(err).Message(), "actor activation predates its template") {
+		t.Errorf("MintActorInboundJwt with a replaced template = %v, want FailedPrecondition for the old activation", err)
+	}
 }

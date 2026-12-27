@@ -41,6 +41,7 @@ import (
 	"go.ate.dev/substrate/cmd/ateapi/internal/server"
 	"go.ate.dev/substrate/cmd/ateapi/internal/store"
 	"go.ate.dev/substrate/cmd/ateapi/internal/store/storetest"
+	"go.ate.dev/substrate/internal/actoridjwt"
 	"go.ate.dev/substrate/internal/installdefaults"
 	"go.ate.dev/substrate/internal/localca"
 	"go.ate.dev/substrate/internal/localjwtauthority"
@@ -84,6 +85,8 @@ type Harness struct {
 	workersByName         map[string]*Worker
 	ateletListenersByAddr map[string]*bufconn.Listener
 	counter               int
+
+	jwtPool *lockedJWTPool
 }
 
 // Option configures a harness.
@@ -153,6 +156,7 @@ func New(t *testing.T, opts ...Option) *Harness {
 	if err != nil {
 		t.Fatalf("generating the actor JWT authority: %v", err)
 	}
+	h.jwtPool = &lockedJWTPool{pool: &localjwtauthority.ConcretePool{Authorities: []*localjwtauthority.Authority{jwtAuthority}, ActiveForSigning: "1"}}
 	actorCA, err := localca.GenerateCA("1", localca.KeyTypeECDSAP256, 24*time.Hour)
 	if err != nil {
 		t.Fatalf("generating the actor CA: %v", err)
@@ -181,7 +185,7 @@ func New(t *testing.T, opts ...Option) *Harness {
 		ObjectStorePlugin:         objectstorev1.NewControlProviderClient(dialInMemory(t, serveInMemory(t, h.ObjectStore.grpcServer()))),
 		SnapshotLocation:          StorageLocation,
 		ActorJWTIssuer:            ActorJWTIssuer,
-		ActorJWTAuthorities:       &localjwtauthority.ConcretePool{Authorities: []*localjwtauthority.Authority{jwtAuthority}, ActiveForSigning: "1"},
+		ActorJWTAuthorities:       h.jwtPool,
 		ActorIDCAs:                &localca.ConcretePool{CAs: []*localca.CA{actorCA}, ActiveForSigning: "1"},
 		TemplateResyncInterval:    templateResync,
 		TemplateReconcilerWorkers: controlapi.DefaultTemplateReconcilerWorkers,
@@ -205,6 +209,50 @@ func New(t *testing.T, opts ...Option) *Harness {
 
 	h.Control = h.ClientAs(clientName)
 	return h
+}
+
+// lockedJWTPool lets a test change the actor JWT keys while ate-api uses them.
+type lockedJWTPool struct {
+	mu   sync.Mutex
+	pool *localjwtauthority.ConcretePool
+}
+
+func (p *lockedJWTPool) SignJWT(claims *actoridjwt.Claims) (string, error) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.pool.SignJWT(claims)
+}
+
+func (p *lockedJWTPool) VerificationKeys() ([]*localjwtauthority.VerificationKey, error) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.pool.VerificationKeys()
+}
+
+// RotateActorJWTKey makes ate-api sign actor JWTs with a new key, and returns
+// a function that removes the old key. Call it once in a test.
+func (h *Harness) RotateActorJWTKey() (removeOld func()) {
+	h.t.Helper()
+	authority, err := localjwtauthority.GenerateAuthority("ES256", "2")
+	if err != nil {
+		h.t.Fatalf("generating the new actor JWT authority: %v", err)
+	}
+	h.jwtPool.mu.Lock()
+	defer h.jwtPool.mu.Unlock()
+	if err := h.jwtPool.pool.AddAuthority(authority); err != nil {
+		h.t.Fatalf("adding the new actor JWT authority: %v", err)
+	}
+	if err := h.jwtPool.pool.Activate("2"); err != nil {
+		h.t.Fatalf("activating the new actor JWT authority: %v", err)
+	}
+	return func() {
+		h.t.Helper()
+		h.jwtPool.mu.Lock()
+		defer h.jwtPool.mu.Unlock()
+		if err := h.jwtPool.pool.RemoveAuthority("1"); err != nil {
+			h.t.Fatalf("removing the old actor JWT authority: %v", err)
+		}
+	}
 }
 
 // ClientAs returns a Control client that authenticates with a certificate for

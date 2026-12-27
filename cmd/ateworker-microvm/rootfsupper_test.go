@@ -22,6 +22,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/google/uuid"
 	"go.ate.dev/substrate/internal/tarutil"
 	"golang.org/x/sys/unix"
 
@@ -144,10 +145,10 @@ func TestStageRootfsUpper(t *testing.T) {
 	})
 }
 
-// The guest root writes the upper dir, so it can make the tree deeper than the
-// descriptor limit of the process. This test must not call t.Parallel.
-func TestResetRootfsUpperDirDeepTree(t *testing.T) {
-	dirs := &ateworkerpb.ActorDirs{RootDir: t.TempDir()}
+// makeDeepRootfsUpper makes a chain of 1500 directories in an upperdir. It then
+// limits the process to 256 descriptors. Its callers must not call t.Parallel.
+func makeDeepRootfsUpper(t *testing.T, dirs *ateworkerpb.ActorDirs) {
+	t.Helper()
 	upper := filepath.Join(rootfsUpperDir(dirs), "app_ovl", "fs")
 	if err := os.MkdirAll(upper, 0o755); err != nil {
 		t.Fatal(err)
@@ -185,6 +186,13 @@ func TestResetRootfsUpperDirDeepTree(t *testing.T) {
 			t.Error(err)
 		}
 	})
+}
+
+// The guest root writes the upper dir, so it can make the tree deeper than the
+// descriptor limit of the process.
+func TestResetRootfsUpperDirDeepTree(t *testing.T) {
+	dirs := &ateworkerpb.ActorDirs{RootDir: t.TempDir()}
+	makeDeepRootfsUpper(t, dirs)
 
 	if err := resetRootfsUpperDir(dirs); err != nil {
 		t.Fatalf("resetRootfsUpperDir: %v", err)
@@ -194,6 +202,37 @@ func TestResetRootfsUpperDirDeepTree(t *testing.T) {
 	}
 	if entries, err := os.ReadDir(rootfsUpperDir(dirs)); err != nil || len(entries) != 0 {
 		t.Errorf("upper dir: ReadDir = %v, %v; want an empty directory", entries, err)
+	}
+}
+
+// The other paths that remove the upper dir of a previous activation.
+func TestRemoveRootfsUpperDirDeepTree(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		remove func(t *testing.T, dirs *ateworkerpb.ActorDirs)
+	}{
+		{"untar", func(t *testing.T, dirs *ateworkerpb.ActorDirs) {
+			if err := untarRootfsUpper(rootfsUpperDir(dirs), t.TempDir(), nil); err != nil {
+				t.Errorf("untarRootfsUpper: %v", err)
+			}
+		}},
+		{"failed restore", func(t *testing.T, dirs *ateworkerpb.ActorDirs) {
+			(&AteWorkerService{}).cleanupFailedRestoreRootfs(t.Context(), uuid.NewString(), dirs)
+		}},
+		{"teardown", func(t *testing.T, dirs *ateworkerpb.ActorDirs) {
+			if err := (&AteWorkerService{}).teardownActor(t.Context(), uuid.NewString(), dirs, nil); err != nil {
+				t.Errorf("teardownActor: %v", err)
+			}
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dirs := &ateworkerpb.ActorDirs{RootDir: t.TempDir(), OciBundleDir: t.TempDir()}
+			makeDeepRootfsUpper(t, dirs)
+			tc.remove(t, dirs)
+			if _, err := os.Lstat(filepath.Join(rootfsUpperDir(dirs), "app_ovl")); !os.IsNotExist(err) {
+				t.Errorf("Lstat of the old tree = %v, want it removed", err)
+			}
+		})
 	}
 }
 

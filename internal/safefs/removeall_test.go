@@ -465,6 +465,39 @@ func TestRemoveDirKeepsReplacedDir(t *testing.T) {
 	}
 }
 
+func TestRemoveAllReturnsOpenErrors(t *testing.T) {
+	path := t.TempDir()
+	if err := os.Mkdir(filepath.Join(path, "d"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	root := openRoot(t, path)
+	info, err := root.Lstat("d")
+	if err != nil {
+		t.Fatal(err)
+	}
+	closedRoot := openRoot(t, path)
+	closedRoot.Close()
+	if err := RemoveAll(closedRoot, "d"); err == nil {
+		t.Error("RemoveAll() with a closed root = nil, want an error")
+	}
+	parent, err := root.Open(".")
+	if err != nil {
+		t.Fatal(err)
+	}
+	parent.Close()
+	if err := removeDir(root, parent, nil, "d", info, 0); !errors.Is(err, unix.EBADF) {
+		t.Errorf("removeDir() with a closed parent = %v, want EBADF", err)
+	}
+}
+
+func TestRemoveEntryReturnsError(t *testing.T) {
+	path := t.TempDir()
+	mustWrite(t, filepath.Join(path, "d", "f"))
+	if err := removeEntry(openRoot(t, path), "d"); err == nil {
+		t.Fatal("removeEntry() of a directory with a file = nil, want an error")
+	}
+}
+
 // An entry can go away between the Lstat and the removal.
 func TestRemoveEntryIgnoresMissing(t *testing.T) {
 	if err := removeEntry(openRoot(t, t.TempDir()), "gone"); err != nil {

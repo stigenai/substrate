@@ -237,6 +237,8 @@ func TestSupervisorSuspendFidelity(t *testing.T) {
 		// seed changes the running actor before the suspend.
 		seed func(*testing.T, *ateapi.Actor, *ateapi.ActorTemplate)
 		want ateapi.SnapshotFidelity
+		// failWrite makes each actor update of the suspend fail.
+		failWrite bool
 	}{
 		"ordinary workload, sync":  {mode: suspendSync, want: volumes},
 		"ordinary workload, async": {mode: suspendAsync, want: volumes},
@@ -248,6 +250,12 @@ func TestSupervisorSuspendFidelity(t *testing.T) {
 		}},
 		// A release without the rule recorded ROOTFS, then refused the Checkpoint.
 		"retry of a suspend recorded as rootfs": {mode: suspendSync, want: volumes, seed: func(t *testing.T, a *ateapi.Actor, tmpl *ateapi.ActorTemplate) {
+			a.Status.State = ateapi.ActorState_ACTOR_STATE_SUSPENDING
+			a.Status.LastAssignedGeneration = 1
+			uri := mustActorSnapshotURI(t, tmpl, a, "snap-1")
+			a.Status.Snapshots = []*ateapi.Snapshot{newDurableSnapshot(1, ateapi.SnapshotOwner_SNAPSHOT_OWNER_ACTOR, rootfs, tmpl.GetMetadata().GetUid(), uri.Name(), uri.String(), ateapi.SnapshotStorageState_SNAPSHOT_STORAGE_STATE_PENDING)}
+		}},
+		"retry whose write fails": {mode: suspendSync, failWrite: true, seed: func(t *testing.T, a *ateapi.Actor, tmpl *ateapi.ActorTemplate) {
 			a.Status.State = ateapi.ActorState_ACTOR_STATE_SUSPENDING
 			a.Status.LastAssignedGeneration = 1
 			uri := mustActorSnapshotURI(t, tmpl, a, "snap-1")
@@ -266,6 +274,15 @@ func TestSupervisorSuspendFidelity(t *testing.T) {
 				}); err != nil {
 					t.Fatalf("UpdateActor: %v", err)
 				}
+			}
+
+			if tc.failWrite {
+				w.store = conflictingUpdateStore{persistence}
+				_, err := w.SuspendActor(ctx, ref, store.Precondition{}, tc.mode)
+				if apierror.Code(err) != codes.Aborted || atelet.checkpointRequest() != nil {
+					t.Fatalf("SuspendActor = %v, Checkpoint = %v, want Aborted and no Checkpoint", err, atelet.checkpointRequest())
+				}
+				return
 			}
 
 			if _, err := w.SuspendActor(ctx, ref, store.Precondition{}, tc.mode); err != nil {

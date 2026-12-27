@@ -384,6 +384,16 @@ new files have no entry: `aws`, `static-worker` and `layerfs-e2e`.
   but no upstream release has it yet.
 - **Remove when:** the stack moves to an upstream tag with ca89b3db24.
 
+### microvm-rootfs
+
+- **Status:** `candidate`
+- **Upstream files:** `cmd/ateworker-microvm/{rootfsupper,checkpoint,restore}.go` and
+  `rootfsupper_test.go`.
+- **Reason:** an actor writes the rootfs upper dir. `os.RemoveAll` holds one
+  descriptor for each level, so a deep tree stops the removal with EMFILE.
+  `imagecache.RemoveAllWritable` holds a limited number of descriptors.
+- **Remove when:** upstream merges it.
+
 ### egress-dns-recovery
 
 - **Status:** `candidate`

@@ -1274,6 +1274,8 @@ message ActorStatus {
   // +k8s:optional
   string supervisor_stop_node = 11;
 
+  // The activation for inbound caller identity.
+  //
   // +k8s:optional
   InboundActivation inbound_activation = 12 [ (field).preview_gate = {
     name : "ActorInboundIdentity"
@@ -1281,10 +1283,15 @@ message ActorStatus {
   } ];
 }
 
+// InboundActivation identifies one activation and its template.
 message InboundActivation {
+  // The unique ID of the activation.
+  //
   // +k8s:required
   // +k8s:format=k8s-uuid
   string activation_id = 1;
+  // The UID of the actor template for the activation.
+  //
   // +k8s:required
   // +k8s:format=k8s-uuid
   string template_uid = 2;
@@ -2941,17 +2948,25 @@ message GetTagRequest {
   ObjectRef tag = 1;
 }
 
+// Request message for MintActorInboundJwt.
 message MintActorInboundJwtRequest {
+  // The target actor.
+  //
   // +k8s:required
   // +k8s:subfield(atespace)=+k8s:required
   ObjectRef actor = 1;
+  // The UID of the target actor.
+  //
   // +k8s:required
   // +k8s:format=k8s-uuid
   string actor_uid = 2;
 }
 
+// Response message for MintActorInboundJwt.
 message MintActorInboundJwtResponse {
+  // The token for the caller and the target activation.
   string inbound_jwt = 1 [ debug_redact = true ];
+  // The time at which the token expires.
   google.protobuf.Timestamp expire_time = 2;
 }
 

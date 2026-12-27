@@ -2773,6 +2773,8 @@ type ActorStatus struct {
 	//
 	// +k8s:optional
 	SupervisorStopNode string `protobuf:"bytes,11,opt,name=supervisor_stop_node,json=supervisorStopNode,proto3" json:"supervisor_stop_node,omitempty"`
+	// The activation for inbound caller identity.
+	//
 	// +k8s:optional
 	InboundActivation *InboundActivation `protobuf:"bytes,12,opt,name=inbound_activation,json=inboundActivation,proto3" json:"inbound_activation,omitempty"`
 	unknownFields     protoimpl.UnknownFields
@@ -2886,11 +2888,16 @@ func (x *ActorStatus) GetInboundActivation() *InboundActivation {
 	return nil
 }
 
+// InboundActivation identifies one activation and its template.
 type InboundActivation struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
+	// The unique ID of the activation.
+	//
 	// +k8s:required
 	// +k8s:format=k8s-uuid
 	ActivationId string `protobuf:"bytes,1,opt,name=activation_id,json=activationId,proto3" json:"activation_id,omitempty"`
+	// The UID of the actor template for the activation.
+	//
 	// +k8s:required
 	// +k8s:format=k8s-uuid
 	TemplateUid   string `protobuf:"bytes,2,opt,name=template_uid,json=templateUid,proto3" json:"template_uid,omitempty"`
@@ -8435,11 +8442,16 @@ func (x *GetTagRequest) GetTag() *ObjectRef {
 	return nil
 }
 
+// Request message for MintActorInboundJwt.
 type MintActorInboundJwtRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
+	// The target actor.
+	//
 	// +k8s:required
 	// +k8s:subfield(atespace)=+k8s:required
 	Actor *ObjectRef `protobuf:"bytes,1,opt,name=actor,proto3" json:"actor,omitempty"`
+	// The UID of the target actor.
+	//
 	// +k8s:required
 	// +k8s:format=k8s-uuid
 	ActorUid      string `protobuf:"bytes,2,opt,name=actor_uid,json=actorUid,proto3" json:"actor_uid,omitempty"`
@@ -8491,9 +8503,12 @@ func (x *MintActorInboundJwtRequest) GetActorUid() string {
 	return ""
 }
 
+// Response message for MintActorInboundJwt.
 type MintActorInboundJwtResponse struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	InboundJwt    string                 `protobuf:"bytes,1,opt,name=inbound_jwt,json=inboundJwt,proto3" json:"inbound_jwt,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The token for the caller and the target activation.
+	InboundJwt string `protobuf:"bytes,1,opt,name=inbound_jwt,json=inboundJwt,proto3" json:"inbound_jwt,omitempty"`
+	// The time at which the token expires.
 	ExpireTime    *timestamppb.Timestamp `protobuf:"bytes,2,opt,name=expire_time,json=expireTime,proto3" json:"expire_time,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache

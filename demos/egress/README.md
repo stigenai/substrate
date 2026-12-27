@@ -188,11 +188,11 @@ With Envoy:
 
 ```bash
 # The egress gateway logs each tunneled CONNECT against the verified peer certificate:
-kubectl -n ate-system logs deploy/atenet-egress -c envoy | grep '\[egress\]'
+kubectl -n ate-system logs -l app=atenet-egress --prefix --tail=-1 -c envoy | grep '\[egress\]'
 #   [egress] authority=<TARGET_IP>:80 peer_san=spiffe://substrate-actor.local/worker-for-actor/ate-demo-egress/egress-demo … code=200 …
 
 # The co-located ext_proc sidecar logs the identity decision, including the UID it authorized on:
-kubectl -n ate-system logs deploy/atenet-egress -c ext-proc | grep -i 'egress tunnel opened\|egress denied'
+kubectl -n ate-system logs -l app=atenet-egress --prefix --tail=-1 -c ext-proc | grep -i 'egress tunnel opened\|egress denied'
 #   egress tunnel opened: an address rule allows the destination  leg=egress actor=ate-demo-egress/egress-demo actorUid=… destination=<TARGET_IP>:80 rule=0
 ```
 
@@ -200,7 +200,7 @@ With agentgateway:
 
 ```bash
 # The structured access log includes the CONNECT authority:
-kubectl -n ate-system logs deploy/atenet-egress -c agentgateway \
+kubectl -n ate-system logs -l app=atenet-egress --prefix --tail=-1 -c agentgateway \
   | grep 'substrate.connect.authority'
 ```
 

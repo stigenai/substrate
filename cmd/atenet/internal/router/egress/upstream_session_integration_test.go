@@ -154,15 +154,8 @@ func TestEgressUpstreamSessionPerSNI(t *testing.T) {
 	}
 }
 
-// upstreamTLSClusters are the manifest clusters that re-originate TLS with the
-// SNI taken from the dialed name.
-var upstreamTLSClusters = []string{"egress_forward_proxy", "egress_forward_proxy_grpc", "egress_forward_proxy_websocket"}
-
-// upstreamSessionConfig builds an Envoy bootstrap with one plain HTTP listener
-// that routes by x-cluster to the manifest's upstream TLS clusters. The
-// clusters are the manifest's own, except for the trusted CA and the DNS
-// cache's resolved_address_filter, which would refuse loopback.
-func upstreamSessionConfig(t *testing.T, manifestPath, caPath string, gatewayPort int, originPort string) []byte {
+// manifestClusters returns the clusters of the envoy.yaml in the manifest.
+func manifestClusters(t *testing.T, manifestPath string) []any {
 	t.Helper()
 	manifest, err := os.ReadFile(manifestPath)
 	if err != nil {
@@ -187,9 +180,22 @@ func upstreamSessionConfig(t *testing.T, manifestPath, caPath string, gatewayPor
 	if source == nil {
 		t.Fatalf("%s has no envoy.yaml", manifestPath)
 	}
+	return source["static_resources"].(map[string]any)["clusters"].([]any)
+}
+
+// upstreamTLSClusters are the manifest clusters that re-originate TLS with the
+// SNI taken from the dialed name.
+var upstreamTLSClusters = []string{"egress_forward_proxy", "egress_forward_proxy_grpc", "egress_forward_proxy_websocket"}
+
+// upstreamSessionConfig builds an Envoy bootstrap with one plain HTTP listener
+// that routes by x-cluster to the manifest's upstream TLS clusters. The
+// clusters are the manifest's own, except for the trusted CA and the DNS
+// cache's resolved_address_filter, which would refuse loopback.
+func upstreamSessionConfig(t *testing.T, manifestPath, caPath string, gatewayPort int, originPort string) []byte {
+	t.Helper()
 	var picked []any
 	var dnsCache map[string]any
-	for _, c := range source["static_resources"].(map[string]any)["clusters"].([]any) {
+	for _, c := range manifestClusters(t, manifestPath) {
 		cluster := c.(map[string]any)
 		if name, _ := cluster["name"].(string); !contains(upstreamTLSClusters, name) {
 			continue

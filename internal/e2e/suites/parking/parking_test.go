@@ -45,6 +45,9 @@ var parkingAtespace = e2e.FixtureName("ate-e2e") + "-parking"
 // not an Envoy timeout — produced the verdict.
 const routerParkBudget = 5 * time.Second
 
+// TEMPORARY: counts runs, so that odd runs start with a full worker.
+var parkingRun int
+
 func TestRequestParking(t *testing.T) {
 	ctx := context.Background()
 	clients := e2e.GetClients()
@@ -69,6 +72,27 @@ func TestRequestParking(t *testing.T) {
 		t.Fatalf("creating parking observer: %v", err)
 	}
 	defer parking.Close()
+
+	// TEMPORARY: fill the only worker, then free it after 3s.
+	if parkingRun++; parkingRun%2 == 1 {
+		if _, err := e2e.ResumeActorAwaitCapacity(t, ctx, clients, &ateapi.ResumeActorRequest{
+			Actor: &ateapi.ObjectRef{Atespace: parkingAtespace, Name: actorB},
+		}); err != nil {
+			t.Fatalf("failed to fill the worker: %v", err)
+		}
+		waitForActorState(ctx, t, clients, actorB, ateapi.ActorState_ACTOR_STATE_RUNNING)
+		freed := make(chan struct{})
+		go func() {
+			defer close(freed)
+			time.Sleep(3 * time.Second)
+			if _, err := clients.SubstrateAPI.SuspendActor(ctx, &ateapi.SuspendActorRequest{
+				Actor: &ateapi.ObjectRef{Atespace: parkingAtespace, Name: actorB},
+			}); err != nil {
+				t.Errorf("failed to free the worker: %v", err)
+			}
+		}()
+		defer func() { <-freed }()
+	}
 
 	t.Run("ParkThenServed", func(t *testing.T) {
 		// Occupy the only worker with actor A.

@@ -215,7 +215,7 @@ func TestRemoveAllStaysInTree(t *testing.T) {
 }
 
 func TestRemoveAllRefusesName(t *testing.T) {
-	for _, name := range []string{".", "..", "a/b", "/"} {
+	for _, name := range []string{".", "..", "a/b", "/", strings.Repeat("n", 300)} {
 		t.Run(name, func(t *testing.T) {
 			path := t.TempDir()
 			mustWrite(t, filepath.Join(path, "a", "b"))
@@ -299,6 +299,11 @@ func TestOpenDirRefusesReplacedEntry(t *testing.T) {
 		}},
 		{"symlink to a sibling", func(_ *testing.T, path, _ string) error {
 			return os.Symlink("sibling", path)
+		}},
+		// Only a kernel that follows this symlink, as gVisor does, reaches
+		// the second inode comparison.
+		{"symlink to the directory that Lstat saw", func(_ *testing.T, path, _ string) error {
+			return os.Symlink("old", path)
 		}},
 		{"another directory", func(_ *testing.T, path, _ string) error {
 			return os.Mkdir(path, 0o755)

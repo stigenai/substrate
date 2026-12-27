@@ -1,0 +1,158 @@
+// Copyright 2026 The Agent Substrate Authors
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+package main
+
+import (
+	"context"
+	"os"
+	"path/filepath"
+	"sync/atomic"
+	"testing"
+
+	"go.ate.dev/substrate/api/ateapi/v1"
+	"go.ate.dev/substrate/internal/apierror"
+	"go.ate.dev/substrate/internal/inboundidentity"
+	"go.ate.dev/substrate/internal/proto/ateletpb"
+	"go.ate.dev/substrate/internal/resources"
+	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
+)
+
+var inboundRef = resources.ActorRef{Atespace: "team-a", Name: "agent-1"}
+
+// inboundClient answers GetActorInboundIdentity with get, and counts the calls.
+type inboundClient struct {
+	ateapi.WorkerServiceClient
+	calls atomic.Int32
+	get   func(*ateapi.GetActorInboundIdentityRequest) ([]byte, error)
+}
+
+func (c *inboundClient) GetActorInboundIdentity(_ context.Context, req *ateapi.GetActorInboundIdentityRequest, _ ...grpc.CallOption) (*ateapi.GetActorInboundIdentityResponse, error) {
+	c.calls.Add(1)
+	document, err := c.get(req)
+	if err != nil {
+		return nil, err
+	}
+	return &ateapi.GetActorInboundIdentityResponse{Document: document}, nil
+}
+
+func returnDocument(document string) func(*ateapi.GetActorInboundIdentityRequest) ([]byte, error) {
+	return func(*ateapi.GetActorInboundIdentityRequest) ([]byte, error) { return []byte(document), nil }
+}
+
+func returnError(err error) func(*ateapi.GetActorInboundIdentityRequest) ([]byte, error) {
+	return func(*ateapi.GetActorInboundIdentityRequest) ([]byte, error) { return nil, err }
+}
+
+func inboundVolume(root, activationID string) *systemInfoVolume {
+	return &systemInfoVolume{Name: "inbound", Root: root, Spec: &ateletpb.SystemInfoVolumeSource{
+		DataSources: []*ateletpb.SystemInfoDataSource{{InboundIdentity: &ateletpb.InboundIdentityDataSource{
+			Profile: inboundidentity.Profile, ActivationId: activationID,
+		}}},
+	}}
+}
+
+// requireInboundFile checks the content of the document in v. An empty want
+// means that the file must not exist.
+func requireInboundFile(t *testing.T, v *systemInfoVolume, want string) {
+	t.Helper()
+	got, err := os.ReadFile(filepath.Join(v.Root, inboundidentity.FileName))
+	if want == "" {
+		if !os.IsNotExist(err) {
+			t.Fatalf("document = %q, err %v, want no file", got, err)
+		}
+		return
+	}
+	if err != nil || string(got) != want {
+		t.Fatalf("document = %q, err %v, want %q", got, err, want)
+	}
+}
+
+func TestInboundIdentityRun(t *testing.T) {
+	client := &inboundClient{get: func(req *ateapi.GetActorInboundIdentityRequest) ([]byte, error) {
+		return []byte(req.GetActor().GetAtespace() + "/" + req.GetActor().GetName() + "/" + req.GetActorUid() + "/" + req.GetActivationId()), nil
+	}}
+	r := newSystemInfoVolumeRefresher(nil, nil, withWorkerService(client))
+	v := inboundVolume(filepath.Join(t.TempDir(), "inbound"), "activation-1")
+	if _, err := r.Register(t.Context(), "actor-uid", inboundRef, []*systemInfoVolume{v}); err != nil {
+		t.Fatal(err)
+	}
+	requireInboundFile(t, v, "team-a/agent-1/actor-uid/activation-1")
+	// The document is public, and a non-root actor must read it.
+	for path, want := range map[string]os.FileMode{v.Root: 0o755, filepath.Join(v.Root, inboundidentity.FileName): 0o644} {
+		if info, err := os.Stat(path); err != nil || info.Mode().Perm() != want {
+			t.Errorf("mode of %s = %v, err %v, want %v", path, info.Mode(), err, want)
+		}
+	}
+}
+
+func TestInboundIdentityRunErrors(t *testing.T) {
+	for _, tt := range []struct {
+		name      string
+		get       func(*ateapi.GetActorInboundIdentityRequest) ([]byte, error)
+		nilClient bool
+		mutate    func(*ateletpb.InboundIdentityDataSource)
+		want      codes.Code
+		wantCalls int32
+	}{
+		{name: "unavailable", get: returnError(status.Error(codes.Unavailable, "synthetic")), want: codes.Unavailable, wantCalls: 1},
+		{name: "deadline exceeded", get: returnError(status.Error(codes.DeadlineExceeded, "synthetic")), want: codes.Unavailable, wantCalls: 1},
+		{name: "canceled", get: returnError(status.Error(codes.Canceled, "synthetic")), want: codes.Unavailable, wantCalls: 1},
+		{name: "not found", get: returnError(status.Error(codes.NotFound, "synthetic")), want: codes.FailedPrecondition, wantCalls: 1},
+		{name: "failed precondition", get: returnError(status.Error(codes.FailedPrecondition, "synthetic")), want: codes.FailedPrecondition, wantCalls: 1},
+		{name: "unimplemented", get: returnError(status.Error(codes.Unimplemented, "synthetic")), want: codes.FailedPrecondition, wantCalls: 1},
+		{name: "empty document", get: returnDocument(""), want: codes.FailedPrecondition, wantCalls: 1},
+		{name: "unknown profile", get: returnDocument("document"), want: codes.FailedPrecondition,
+			mutate: func(s *ateletpb.InboundIdentityDataSource) { s.Profile = "unknown" }},
+		{name: "no client", nilClient: true, want: codes.FailedPrecondition},
+		{name: "no activation", get: returnDocument("document"), want: codes.OK,
+			mutate: func(s *ateletpb.InboundIdentityDataSource) { s.ActivationId = "" }},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			client := &inboundClient{get: tt.get}
+			var opts []refresherOption
+			if !tt.nilClient {
+				opts = append(opts, withWorkerService(client))
+			}
+			r := newSystemInfoVolumeRefresher(nil, nil, opts...)
+			v := inboundVolume(filepath.Join(t.TempDir(), "inbound"), "activation-1")
+			if tt.mutate != nil {
+				tt.mutate(v.Spec.DataSources[0].InboundIdentity)
+			}
+			_, err := r.Register(t.Context(), "actor-uid", inboundRef, []*systemInfoVolume{v})
+			if got := apierror.Code(err); got != tt.want {
+				t.Errorf("Register() = %v, want %v", err, tt.want)
+			}
+			if got := client.calls.Load(); got != tt.wantCalls {
+				t.Errorf("made %d calls, want %d", got, tt.wantCalls)
+			}
+			requireInboundFile(t, v, "")
+		})
+	}
+}
+
+func TestInboundIdentitySnapshotFidelity(t *testing.T) {
+	spec := &ateletpb.WorkloadSpec{Volumes: []*ateletpb.Volume{{Name: "inbound", SystemInfo: inboundVolume("", "activation-1").Spec}}}
+	for fidelity, want := range map[ateletpb.SnapshotFidelity]codes.Code{
+		ateletpb.SnapshotFidelity_SNAPSHOT_FIDELITY_MEMORY:  codes.InvalidArgument,
+		ateletpb.SnapshotFidelity_SNAPSHOT_FIDELITY_ROOTFS:  codes.OK,
+		ateletpb.SnapshotFidelity_SNAPSHOT_FIDELITY_VOLUMES: codes.OK,
+	} {
+		if err := validateProtectedSnapshot(spec, &ateletpb.Snapshot{Fidelity: fidelity}); apierror.Code(err) != want {
+			t.Errorf("validateProtectedSnapshot(%v) = %v, want %v", fidelity, err, want)
+		}
+	}
+}

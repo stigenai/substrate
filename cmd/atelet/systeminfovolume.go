@@ -30,6 +30,7 @@ import (
 	"go.ate.dev/substrate/cmd/atelet/internal/ateletpath"
 	"go.ate.dev/substrate/cmd/atelet/internal/trustbundle"
 	"go.ate.dev/substrate/internal/apierror"
+	"go.ate.dev/substrate/internal/inboundidentity"
 	"go.ate.dev/substrate/internal/proto/ateletpb"
 	"go.ate.dev/substrate/internal/resources"
 	"go.ate.dev/substrate/internal/supervisorbootstrap"
@@ -88,18 +89,18 @@ type systemInfoVolumeRefresher struct {
 	// each actor's next Run/Restore.
 	actors map[string]*registeredActor
 
-	// bootstrap issues the credential for a supervisor bootstrap projection.
-	// Nil leaves such a projection unwritable.
-	bootstrap ateapi.WorkerServiceClient
+	// workerService issues supervisor bootstrap credentials and inbound
+	// identity documents. Nil leaves such a projection unwritable.
+	workerService ateapi.WorkerServiceClient
 }
 
 // refresherOption configures a systemInfoVolumeRefresher.
 type refresherOption func(*systemInfoVolumeRefresher)
 
-// withSupervisorBootstrap sets the client that issues supervisor bootstrap
-// credentials.
-func withSupervisorBootstrap(c ateapi.WorkerServiceClient) refresherOption {
-	return func(r *systemInfoVolumeRefresher) { r.bootstrap = c }
+// withWorkerService sets the client that issues supervisor bootstrap
+// credentials and inbound identity documents.
+func withWorkerService(c ateapi.WorkerServiceClient) refresherOption {
+	return func(r *systemInfoVolumeRefresher) { r.workerService = c }
 }
 
 // newSystemInfoVolumeRefresher subscribes to ClusterTrustBundle events.
@@ -207,11 +208,11 @@ func (r *systemInfoVolumeRefresher) collectData(ctx context.Context, ref resourc
 			if b.GetActivationId() == "" {
 				continue
 			}
-			if r.bootstrap == nil || b.GetWorkerUid() == "" {
+			if r.workerService == nil || b.GetWorkerUid() == "" {
 				return nil, fmt.Errorf("protected supervisor issuer unavailable")
 			}
 			mintCtx, cancel := context.WithTimeout(ctx, supervisorMintTimeout)
-			resp, err := r.bootstrap.MintSupervisorBootstrap(mintCtx, &ateapi.MintSupervisorBootstrapRequest{
+			resp, err := r.workerService.MintSupervisorBootstrap(mintCtx, &ateapi.MintSupervisorBootstrapRequest{
 				Actor:        ref.ToObjectRef(),
 				ActorUid:     actorUID,
 				ActivationId: b.GetActivationId(),
@@ -222,6 +223,14 @@ func (r *systemInfoVolumeRefresher) collectData(ctx context.Context, ref resourc
 				return nil, fmt.Errorf("protected supervisor issuance failed")
 			}
 			payload[supervisorbootstrap.FileName] = []byte(resp.GetToken())
+		case dataSource.GetInboundIdentity() != nil:
+			document, err := r.inboundDocument(ctx, ref, actorUID, dataSource.GetInboundIdentity())
+			if err != nil {
+				return nil, err
+			}
+			if document != nil {
+				payload[inboundidentity.FileName] = document
+			}
 		case dataSource.GetTrustBundle() != nil:
 			tb := dataSource.GetTrustBundle()
 			pemBundle, err := r.bundles.Combined(tb.GetNames())
@@ -498,11 +507,13 @@ func validateSupervisorTarget(spec *ateletpb.WorkloadSpec, workerPodUID string) 
 	return nil
 }
 
-// validateSupervisorSnapshot refuses to capture or restore guest memory for a
-// spec with a supervisor projection: that memory can hold the token.
-func validateSupervisorSnapshot(spec *ateletpb.WorkloadSpec, snap *ateletpb.Snapshot) error {
-	if len(supervisorDataSources(spec)) > 0 && snap.GetFidelity() == ateletpb.SnapshotFidelity_SNAPSHOT_FIDELITY_MEMORY {
-		return apierror.InvalidArgument("protected supervisor snapshots must exclude guest memory")
+// validateProtectedSnapshot refuses to capture or restore guest memory for a
+// spec with a supervisor or inbound identity projection: that memory can hold a
+// token.
+func validateProtectedSnapshot(spec *ateletpb.WorkloadSpec, snap *ateletpb.Snapshot) error {
+	protected := len(supervisorDataSources(spec)) > 0 || hasInboundIdentity(spec)
+	if protected && snap.GetFidelity() == ateletpb.SnapshotFidelity_SNAPSHOT_FIDELITY_MEMORY {
+		return apierror.InvalidArgument("protected snapshots must exclude guest memory")
 	}
 	return nil
 }

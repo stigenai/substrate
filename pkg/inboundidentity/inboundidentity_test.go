@@ -51,6 +51,9 @@ func TestVerify(t *testing.T) {
 		change func(*document.Document, *actoridjwt.Claims, *time.Time)
 	}{
 		{"valid", nil},
+		{"oversize", func(_ *document.Document, c *actoridjwt.Claims, _ *time.Time) {
+			c.JTI = strings.Repeat("x", 8<<10)
+		}},
 		{"actor name", func(d *document.Document, _ *actoridjwt.Claims, _ *time.Time) { d.ActorName = "other" }},
 		{"atespace", func(d *document.Document, _ *actoridjwt.Claims, _ *time.Time) { d.Atespace = "other" }},
 		{"uid", func(d *document.Document, _ *actoridjwt.Claims, _ *time.Time) { d.ActorUID = "other" }},
@@ -71,8 +74,13 @@ func TestVerify(t *testing.T) {
 			c.Expiration = c.IssuedAt.Add(time.Minute)
 		}},
 		{"future not before", func(_ *document.Document, c *actoridjwt.Claims, n *time.Time) {
+			c.IssuedAt = *n
 			c.NotBefore = n.Add(31 * time.Second)
 			c.Expiration = n.Add(time.Minute)
+		}},
+		{"expiration before issue", func(_ *document.Document, c *actoridjwt.Claims, n *time.Time) {
+			c.IssuedAt = n.Add(20 * time.Second)
+			c.Expiration = n.Add(10 * time.Second)
 		}},
 		{"long lifetime", func(_ *document.Document, c *actoridjwt.Claims, _ *time.Time) {
 			c.IssuedAt = c.Expiration.Add(-301 * time.Second)

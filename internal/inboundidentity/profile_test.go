@@ -15,6 +15,7 @@
 package inboundidentity
 
 import (
+	"fmt"
 	"testing"
 
 	"go.ate.dev/substrate/api/ateapi/v1"
@@ -24,6 +25,10 @@ func TestDescribe(t *testing.T) {
 	const caller = "spiffe://example.test/frontend"
 	const volumes = ateapi.SnapshotFidelity_SNAPSHOT_FIDELITY_VOLUMES
 	const rootfs = ateapi.SnapshotFidelity_SNAPSHOT_FIDELITY_ROOTFS
+	callers := make([]string, 17)
+	for i := range callers {
+		callers[i] = fmt.Sprintf("%s/%d", caller, i)
+	}
 	for _, tt := range []struct {
 		name      string
 		profile   string
@@ -36,6 +41,8 @@ func TestDescribe(t *testing.T) {
 		{"unknown profile", "unknown", []string{caller}, volumes, true},
 		{"empty profile", "", []string{caller}, volumes, true},
 		{"no callers", Profile, nil, volumes, true},
+		{"maximum callers", Profile, callers[:16], volumes, false},
+		{"too many callers", Profile, callers, volumes, true},
 		{"wildcard caller", Profile, []string{"spiffe://example.test/*"}, volumes, true},
 		{"empty caller", Profile, []string{""}, volumes, true},
 		{"non-SPIFFE caller", Profile, []string{"https://example.test/frontend"}, volumes, true},

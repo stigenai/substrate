@@ -29,7 +29,7 @@ func TestParseDocument(t *testing.T) {
 		{"valid", valid, false},
 		{"oversize", valid + strings.Repeat(" ", 64<<10), true},
 		{"trailing", valid + "{}", true},
-		{"unknown field", strings.Replace(valid, "actor_uid", "unknown", 1), true},
+		{"unknown field", strings.TrimSuffix(valid, "}") + `,"unknown":true}`, true},
 		{"missing field", strings.Replace(valid, `"actor_uid":"uid",`, "", 1), true},
 		{"unknown version", strings.Replace(valid, "/v1", "/v2", 1), true},
 		{"unknown profile", strings.Replace(valid, "identity-v1", "identity-v2", 1), true},

@@ -66,7 +66,7 @@ suspended, then checks that the restored microVM can complete the TLS request.
 kubectl --context kind-kind get pods -n ate-system -o wide
 kubectl --context kind-kind get workerpools -A
 kubectl --context kind-kind get pods -A -l ate.dev/worker-pool -o wide
-kubectl --context kind-kind -n ate-system logs deploy/atenet-egress -c envoy --tail=300
+kubectl --context kind-kind -n ate-system logs -l app=atenet-egress --prefix -c envoy --tail=300
 ```
 
 For AgentGateway, use `-c agentgateway` for the last command. For a local TLS

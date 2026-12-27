@@ -17,10 +17,16 @@
 package kata
 
 import (
+	"context"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
+	"golang.org/x/sys/unix"
+
 	"go.ate.dev/substrate/internal/nodepath"
+	"go.ate.dev/substrate/internal/roottest"
 )
 
 func TestIsSandboxProcess(t *testing.T) {
@@ -46,6 +52,83 @@ func TestIsSandboxProcess(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			if got := isSandboxProcess(id, tc.cmdline, tc.exe); got != tc.want {
 				t.Errorf("isSandboxProcess() = %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestRemoveSandboxDirsDeepTree(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "sandbox")
+	if err := os.MkdirAll(filepath.Join(path, "shared"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	dir, err := os.OpenRoot(filepath.Join(path, "shared"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for range 1500 {
+		if err := dir.Mkdir("d", 0o755); err != nil {
+			t.Fatal(err)
+		}
+		child, err := dir.OpenRoot("d")
+		if err != nil {
+			t.Fatal(err)
+		}
+		dir.Close()
+		dir = child
+	}
+	dir.Close()
+	var old unix.Rlimit
+	if err := unix.Getrlimit(unix.RLIMIT_NOFILE, &old); err != nil {
+		t.Fatal(err)
+	}
+	low := old
+	low.Cur = 256
+	if err := unix.Setrlimit(unix.RLIMIT_NOFILE, &low); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := unix.Setrlimit(unix.RLIMIT_NOFILE, &old); err != nil {
+			t.Error(err)
+		}
+	})
+	removeSandboxDirs(context.Background(), []string{path})
+	if _, err := os.Lstat(path); !os.IsNotExist(err) {
+		t.Fatalf("path still exists: %v", err)
+	}
+}
+
+func TestRemoveSandboxDirsMounts(t *testing.T) {
+	roottest.Require(t, "bind mounts")
+	for _, tc := range []struct {
+		name, mountpoint string
+		wantDir          bool
+	}{
+		{"detached", "vol", false},
+		// mountinfo escapes the space, so the unmount fails.
+		{"not detached", "my vol", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			src := t.TempDir()
+			keep := filepath.Join(src, "keep")
+			if err := os.WriteFile(keep, nil, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			path := filepath.Join(t.TempDir(), "sandbox")
+			mp := filepath.Join(path, "shared", tc.mountpoint)
+			if err := os.MkdirAll(mp, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := unix.Mount(src, mp, "", unix.MS_BIND, ""); err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = unix.Unmount(mp, unix.MNT_DETACH) })
+			removeSandboxDirs(context.Background(), []string{path})
+			if _, err := os.Stat(keep); err != nil {
+				t.Errorf("bind source: %v", err)
+			}
+			if _, err := os.Lstat(path); (err == nil) != tc.wantDir {
+				t.Errorf("Lstat(sandbox) = %v, want dir kept %v", err, tc.wantDir)
 			}
 		})
 	}

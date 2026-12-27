@@ -26,6 +26,21 @@ import (
 	"testing"
 )
 
+func TestWalkPreservesFirstError(t *testing.T) {
+	w := walker{start: "."}
+	first := errors.New("first child error")
+	second := errors.New("second child error")
+	if err := w.record("a", first); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.record("b", second); err != nil {
+		t.Fatal(err)
+	}
+	if w.skipped.First != first {
+		t.Fatalf("first skipped error = %v, want %v", w.skipped.First, first)
+	}
+}
+
 func mustWrite(t *testing.T, path string) {
 	t.Helper()
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {

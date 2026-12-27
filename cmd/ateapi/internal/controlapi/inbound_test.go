@@ -16,6 +16,15 @@ package controlapi
 
 import (
 	"context"
+	"crypto/ecdsa"
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"math/big"
+	"reflect"
+	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -24,9 +33,11 @@ import (
 	"go.ate.dev/substrate/cmd/ateapi/internal/store"
 	"go.ate.dev/substrate/cmd/ateapi/internal/store/storetest"
 	"go.ate.dev/substrate/cmd/ateapi/internal/workercache"
+	"go.ate.dev/substrate/internal/actoridjwt"
 	"go.ate.dev/substrate/internal/apierror"
 	"go.ate.dev/substrate/internal/ateattr"
 	"go.ate.dev/substrate/internal/inboundidentity"
+	"go.ate.dev/substrate/internal/localjwtauthority"
 	"go.ate.dev/substrate/internal/preview"
 	"go.ate.dev/substrate/internal/principal"
 	"go.ate.dev/substrate/internal/proto/ateletpb"
@@ -41,17 +52,177 @@ const (
 	inboundCaller      = "spiffe://example.test/ns/app/sa/frontend"
 )
 
-func TestMintActorInboundJwtRejectsJWTPrincipal(t *testing.T) {
-	ctx := principal.InjectContext(context.Background(), principal.PrincipalInfo{
-		ID: inboundCaller, Kind: principal.KindJWT,
-	})
-	s := &RPCService{gates: preview.NewForTest(t)}
-	_, err := s.MintActorInboundJwt(ctx, &ateapi.MintActorInboundJwtRequest{
-		Actor:    &ateapi.ObjectRef{Atespace: "team-a", Name: "specialist"},
-		ActorUid: inboundTemplateUID,
-	})
-	if apierror.Code(err) != codes.PermissionDenied {
-		t.Fatalf("MintActorInboundJwt() = %v, want PermissionDenied", err)
+const (
+	inboundActorUID     = "33333333-3333-4333-8333-333333333333"
+	inboundActivationID = "44444444-4444-4444-8444-444444444444"
+	inboundIssuer       = "https://idp.example.test"
+)
+
+type inboundMintStore struct {
+	serviceStore
+	actor       *ateapi.Actor
+	template    *ateapi.ActorTemplate
+	actorErr    error
+	templateErr error
+}
+
+func (s *inboundMintStore) GetActor(context.Context, resources.ActorRef) (*ateapi.Actor, error) {
+	return s.actor, s.actorErr
+}
+
+func (s *inboundMintStore) GetActorTemplate(context.Context, resources.ActorTemplateRef) (*ateapi.ActorTemplate, error) {
+	return s.template, s.templateErr
+}
+
+// inboundMintCase holds the inputs of one mint. Each row changes one of them.
+type inboundMintCase struct {
+	caller *principal.PrincipalInfo
+	store  *inboundMintStore
+	pool   *localjwtauthority.ConcretePool
+	req    *ateapi.MintActorInboundJwtRequest
+}
+
+func newInboundMintCase(t *testing.T) *inboundMintCase {
+	t.Helper()
+	authority, err := localjwtauthority.GenerateAuthority("ES256", "1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return &inboundMintCase{
+		caller: &principal.PrincipalInfo{ID: inboundCaller, Kind: principal.KindMTLS},
+		store: &inboundMintStore{
+			template: inboundTemplate(),
+			actor: &ateapi.Actor{
+				Metadata:      &ateapi.ResourceMetadata{Atespace: "team-a", Name: "agent-1", Uid: inboundActorUID},
+				ActorTemplate: &ateapi.ObjectRef{Atespace: "team-a", Name: "specialist"},
+				Status: &ateapi.ActorStatus{
+					State:             ateapi.ActorState_ACTOR_STATE_RUNNING,
+					InboundActivation: &ateapi.InboundActivation{ActivationId: inboundActivationID, TemplateUid: inboundTemplateUID},
+				},
+			},
+		},
+		pool: &localjwtauthority.ConcretePool{Authorities: []*localjwtauthority.Authority{authority}, ActiveForSigning: "1"},
+		req:  &ateapi.MintActorInboundJwtRequest{Actor: &ateapi.ObjectRef{Atespace: "team-a", Name: "agent-1"}, ActorUid: inboundActorUID},
+	}
+}
+
+func (c *inboundMintCase) mint(t *testing.T) (*ateapi.MintActorInboundJwtResponse, error) {
+	t.Helper()
+	ctx := context.Background()
+	if c.caller != nil {
+		ctx = principal.InjectContext(ctx, *c.caller)
+	}
+	s := &RPCService{impl: c.store, gates: preview.NewForTest(t), actorJWTIssuer: inboundIssuer, actorIDJWTPool: c.pool}
+	return s.MintActorInboundJwt(ctx, c.req)
+}
+
+func TestMintActorInboundJwt(t *testing.T) {
+	c := newInboundMintCase(t)
+	before := time.Now().Truncate(time.Second)
+	resp, err := c.mint(t)
+	if err != nil {
+		t.Fatal(err)
+	}
+	after := time.Now()
+
+	parts := strings.Split(resp.GetInboundJwt(), ".")
+	if len(parts) != 3 {
+		t.Fatalf("token has %d parts, want 3", len(parts))
+	}
+	sig, err := base64.RawURLEncoding.DecodeString(parts[2])
+	if err != nil || len(sig) != 64 {
+		t.Fatalf("signature has %d bytes, err %v, want 64", len(sig), err)
+	}
+	keys, err := c.pool.VerificationKeys()
+	if err != nil {
+		t.Fatal(err)
+	}
+	hash := sha256.Sum256([]byte(parts[0] + "." + parts[1]))
+	if !ecdsa.Verify(keys[0].PublicKey.(*ecdsa.PublicKey), hash[:], new(big.Int).SetBytes(sig[:32]), new(big.Int).SetBytes(sig[32:])) {
+		t.Fatal("signature does not verify")
+	}
+
+	payload, err := base64.RawURLEncoding.DecodeString(parts[1])
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got actoridjwt.WireClaims
+	if err := json.Unmarshal(payload, &got); err != nil {
+		t.Fatal(err)
+	}
+	issued := time.Unix(int64(got.IssuedAt), 0)
+	if issued.Before(before) || issued.After(after) {
+		t.Errorf("iat = %v, want between %v and %v", issued, before, after)
+	}
+	if got.JTI == "" {
+		t.Error("jti is empty")
+	}
+	var audiences []string
+	if err := json.Unmarshal(got.Audiences, &audiences); err != nil || !slices.Equal(audiences, []string{"urn:ate:actor-inbound:team-a/agent-1"}) {
+		t.Errorf("aud = %s, err %v, want only the audience of the actor", got.Audiences, err)
+	}
+	want := actoridjwt.WireClaims{
+		Issuer: inboundIssuer, Subject: "inbound-caller/team-a/agent-1", Audiences: got.Audiences, JTI: got.JTI,
+		IssuedAt: got.IssuedAt, NotBefore: got.IssuedAt, Expiration: got.IssuedAt + 300,
+		InboundCaller: &actoridjwt.WireSubstrateClaims{
+			Atespace: "team-a", ActorName: "agent-1", ActorUID: inboundActorUID,
+			ActivationID: inboundActivationID, Caller: inboundCaller,
+		},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("claims = %+v, want %+v", got, want)
+	}
+	if expire := resp.GetExpireTime().AsTime(); !expire.Equal(issued.Add(300 * time.Second)) {
+		t.Errorf("expire_time = %v, want iat + 300 s", expire)
+	}
+}
+
+func TestMintActorInboundJwtRefused(t *testing.T) {
+	for _, tt := range []struct {
+		name    string
+		mutate  func(*inboundMintCase)
+		want    codes.Code
+		message string
+	}{
+		{name: "invalid request", want: codes.InvalidArgument, mutate: func(c *inboundMintCase) { c.req.ActorUid = "" }},
+		{name: "no principal", want: codes.PermissionDenied, mutate: func(c *inboundMintCase) { c.caller = nil }},
+		{name: "JWT principal with a listed ID", want: codes.PermissionDenied, mutate: func(c *inboundMintCase) { c.caller.Kind = principal.KindJWT }},
+		{name: "actor not found", want: codes.NotFound, mutate: func(c *inboundMintCase) { c.store.actor, c.store.actorErr = nil, store.ErrNotFound }},
+		{name: "actor read fault", want: codes.Unavailable, mutate: func(c *inboundMintCase) { c.store.actor, c.store.actorErr = nil, errors.New("synthetic") }},
+		{name: "template not found", want: codes.FailedPrecondition, mutate: func(c *inboundMintCase) { c.store.template, c.store.templateErr = nil, store.ErrNotFound }},
+		{name: "template read fault", want: codes.Unavailable, mutate: func(c *inboundMintCase) { c.store.template, c.store.templateErr = nil, errors.New("synthetic") }},
+		{name: "template without source", want: codes.FailedPrecondition, mutate: func(c *inboundMintCase) { c.store.template.Volumes = nil }},
+		{name: "template with invalid source", want: codes.FailedPrecondition, mutate: func(c *inboundMintCase) {
+			c.store.template.Volumes[0].SystemInfo.DataSources[0].InboundIdentity.Profile = "unknown"
+		}},
+		{name: "caller not in list", want: codes.PermissionDenied, mutate: func(c *inboundMintCase) { c.caller.ID = inboundCaller + "-2" }},
+		{name: "actor recreated", want: codes.Aborted, mutate: func(c *inboundMintCase) { c.req.ActorUid = inboundTemplateUID }},
+		{name: "golden actor", want: codes.FailedPrecondition, mutate: func(c *inboundMintCase) {
+			// The template reconciler names the golden actor after the template UID.
+			c.store.actor.Metadata.Name, c.req.Actor.Name = inboundTemplateUID, inboundTemplateUID
+		}},
+		{name: "resuming actor", want: codes.FailedPrecondition, mutate: func(c *inboundMintCase) {
+			c.store.actor.Status.State = ateapi.ActorState_ACTOR_STATE_RESUMING
+		}},
+		{name: "suspended actor", want: codes.FailedPrecondition, mutate: func(c *inboundMintCase) {
+			c.store.actor.Status.State = ateapi.ActorState_ACTOR_STATE_SUSPENDED
+		}},
+		{name: "no activation", want: codes.FailedPrecondition, mutate: func(c *inboundMintCase) { c.store.actor.Status.InboundActivation = nil }},
+		{name: "template recreated", want: codes.FailedPrecondition, message: "actor activation predates its template; suspend and resume the actor",
+			mutate: func(c *inboundMintCase) { c.store.template.Metadata.Uid = inboundActorUID }},
+		{name: "signing fault", want: codes.Unavailable, mutate: func(c *inboundMintCase) { c.pool = &localjwtauthority.ConcretePool{} }},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			c := newInboundMintCase(t)
+			tt.mutate(c)
+			resp, err := c.mint(t)
+			if resp != nil || apierror.Code(err) != tt.want {
+				t.Fatalf("MintActorInboundJwt() returned a response %t, err %v, want only %v", resp != nil, err, tt.want)
+			}
+			if !strings.Contains(err.Error(), tt.message) {
+				t.Errorf("err = %v, want message %q", err, tt.message)
+			}
+		})
 	}
 }
 

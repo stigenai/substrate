@@ -22,13 +22,20 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"os"
+	"path/filepath"
 	"slices"
 	"testing"
 	"time"
 
 	"go.ate.dev/substrate/api/ateapi/v1"
 	"go.ate.dev/substrate/internal/e2e"
+	"go.ate.dev/substrate/internal/preview"
 	"go.ate.dev/substrate/internal/resources"
+	"go.ate.dev/substrate/pkg/inboundidentity"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
+	"k8s.io/apimachinery/pkg/util/wait"
 )
 
 const probeTemplate = "probe"
@@ -92,7 +99,7 @@ func TestActorIdentity_AfterRestore_IsOwnID_NotGolden(t *testing.T) {
 	// Two distinct actors from the same golden snapshot.
 	ids := []string{"probe-alpha", "probe-beta"}
 	for _, id := range ids {
-		createAndResumeActor(t, ctx, clients, id)
+		createAndResumeActor(t, ctx, clients, probeNamespace, id)
 	}
 
 	rc, err := e2e.NewRouterClient(t, ctx)
@@ -184,18 +191,18 @@ func TestActorIdentity_AfterRestore_IsOwnID_NotGolden(t *testing.T) {
 	// edits outlive the suspend like any other rootfs write.
 	etcFiles := []string{"/etc/hosts", "/etc/resolv.conf"}
 	for _, path := range etcFiles {
-		if out, err := probeFile(ctx, rc, id, "/writefile", path); err != nil || out["error"] != "" {
+		if out, err := probeFile(ctx, rc, probeNamespace, id, "/writefile", path); err != nil || out["error"] != "" {
 			t.Fatalf("actor %q: editing %s: %v %v", id, path, err, out["error"])
 		}
 	}
 	if _, err := clients.SubstrateAPI.SuspendActor(ctx, &ateapi.SuspendActorRequest{Actor: ref}); err != nil {
 		t.Fatalf("SuspendActor %q: %v", id, err)
 	}
-	waitForActorState(t, ctx, clients, id, ateapi.ActorState_ACTOR_STATE_SUSPENDED)
+	waitForActorState(t, ctx, clients, probeNamespace, id, ateapi.ActorState_ACTOR_STATE_SUSPENDED)
 	if _, err := e2e.ResumeActorAwaitCapacity(t, ctx, clients, &ateapi.ResumeActorRequest{Actor: ref}); err != nil {
 		t.Fatalf("ResumeActor %q (after suspend): %v", id, err)
 	}
-	waitForActorState(t, ctx, clients, id, ateapi.ActorState_ACTOR_STATE_RUNNING)
+	waitForActorState(t, ctx, clients, probeNamespace, id, ateapi.ActorState_ACTOR_STATE_RUNNING)
 
 	got := whoami(t, ctx, rc, id)
 	if got.File != id {
@@ -211,7 +218,7 @@ func TestActorIdentity_AfterRestore_IsOwnID_NotGolden(t *testing.T) {
 		t.Errorf("after suspend/resume: /run/ate/actor-uid = %q, want %q (probe read error: %q)", got.UID, wantUID, got.Error)
 	}
 	for _, path := range etcFiles {
-		if out, err := probeFile(ctx, rc, id, "/readfile", path); err != nil || out["content"] != "written by probe" {
+		if out, err := probeFile(ctx, rc, probeNamespace, id, "/readfile", path); err != nil || out["content"] != "written by probe" {
 			t.Errorf("after suspend/resume: %s = %q, %v %v; want the actor's edit", path, out["content"], err, out["error"])
 		}
 	}
@@ -220,6 +227,109 @@ func TestActorIdentity_AfterRestore_IsOwnID_NotGolden(t *testing.T) {
 	// The other actor never cycled: the second rotation must reach it live,
 	// undisturbed by a sibling of the same bundle suspending and resuming.
 	waitForTrust(t, ctx, rc, ids[1], rotatedTrust, 2*time.Minute)
+}
+
+func TestInboundIdentityAcrossResume(t *testing.T) {
+	e2e.RequirePreview(t, preview.GateActorInboundIdentity)
+	ctx := context.Background()
+	clients := e2e.GetClients()
+	caller := e2e.RouterClientSPIFFEID(e2e.RouterClientServiceAccount)
+	atespace, _ := e2e.DeployProbe(t, "identity-inbound", e2e.WithInboundIdentity(caller))
+	atespaceRef := &ateapi.ObjectRef{Name: atespace}
+	if _, err := clients.SubstrateAPI.CreateAtespaceAccessPolicy(ctx, &ateapi.CreateAtespaceAccessPolicyRequest{
+		Atespace: atespaceRef,
+		AccessPolicy: &ateapi.AccessPolicy{
+			Metadata: &ateapi.ResourceMetadata{Name: resources.SingletonName},
+			Bindings: []*ateapi.Binding{{Role: "viewer", Members: []string{"user:" + caller}}},
+		},
+	}); err != nil {
+		t.Fatalf("grant atespace viewer: %v", err)
+	}
+	t.Cleanup(func() {
+		cleanup, cancel := context.WithTimeout(context.Background(), time.Minute)
+		defer cancel()
+		if _, err := clients.SubstrateAPI.DeleteAtespaceAccessPolicy(cleanup, &ateapi.DeleteAtespaceAccessPolicyRequest{
+			Atespace: atespaceRef,
+			Name:     resources.SingletonName,
+		}); err != nil && status.Code(err) != codes.NotFound {
+			t.Errorf("delete atespace access policy: %v", err)
+		}
+	})
+	cert := e2e.RouterClientCertificate(t, ctx, e2e.RouterClientServiceAccount)
+	control := e2e.ControlClientWithCertificate(t, ctx, clients, cert)
+	router, err := e2e.NewRouterClient(t, ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer router.Close()
+
+	mintAndVerify := func(id string, waitForGrant bool) (path, token string, mintTime time.Time, activation string) {
+		t.Helper()
+		out, err := probeFile(ctx, router, atespace, id, "/readfile", e2e.InboundIdentityMountPath+"/inbound.json")
+		if err != nil || out["error"] != "" || out["content"] == "" {
+			t.Fatalf("read inbound document for %q: %v %s", id, err, out["error"])
+		}
+		path = filepath.Join(t.TempDir(), "inbound.json")
+		if err := os.WriteFile(path, []byte(out["content"]), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		ref := &ateapi.ObjectRef{Atespace: atespace, Name: id}
+		actor, err := clients.SubstrateAPI.GetActor(ctx, &ateapi.GetActorRequest{Actor: ref})
+		if err != nil {
+			t.Fatalf("get actor %q: %v", id, err)
+		}
+		req := &ateapi.MintActorInboundJwtRequest{Actor: ref, ActorUid: actor.GetMetadata().GetUid()}
+		var resp *ateapi.MintActorInboundJwtResponse
+		if waitForGrant {
+			err = wait.PollUntilContextTimeout(ctx, time.Second, time.Minute, true, func(ctx context.Context) (bool, error) {
+				var err error
+				resp, err = control.MintActorInboundJwt(ctx, req)
+				if status.Code(err) == codes.PermissionDenied {
+					return false, nil
+				}
+				return err == nil, err
+			})
+		} else {
+			resp, err = control.MintActorInboundJwt(ctx, req)
+		}
+		if err != nil {
+			t.Fatalf("mint inbound token for %q: %v", id, err)
+		}
+		mintTime = time.Now()
+		token = resp.GetInboundJwt()
+		got, err := inboundidentity.Verify(ctx, path, token, mintTime)
+		if err != nil {
+			t.Fatalf("verify %q token against its document: %v", id, err)
+		}
+		if got.SPIFFEID != caller || got.ActivationID != actor.GetStatus().GetInboundActivation().GetActivationId() {
+			t.Fatalf("verify %q: caller or activation differs from the mint inputs", id)
+		}
+		return path, token, mintTime, got.ActivationID
+	}
+
+	const first, second = "probe-inbound-first", "probe-inbound-second"
+	createAndResumeActor(t, ctx, clients, atespace, first)
+	_, oldToken, oldMintTime, oldActivation := mintAndVerify(first, true)
+	ref := &ateapi.ObjectRef{Atespace: atespace, Name: first}
+	if _, err := clients.SubstrateAPI.SuspendActor(ctx, &ateapi.SuspendActorRequest{Actor: ref}); err != nil {
+		t.Fatalf("suspend actor %q: %v", first, err)
+	}
+	waitForActorState(t, ctx, clients, atespace, first, ateapi.ActorState_ACTOR_STATE_SUSPENDED)
+	if _, err := e2e.ResumeActorAwaitCapacity(t, ctx, clients, &ateapi.ResumeActorRequest{Actor: ref}); err != nil {
+		t.Fatalf("resume actor %q: %v", first, err)
+	}
+	newPath, newToken, newMintTime, newActivation := mintAndVerify(first, false)
+	if newActivation == oldActivation {
+		t.Fatal("resume reused the old inbound activation")
+	}
+	if _, err := inboundidentity.Verify(ctx, newPath, oldToken, oldMintTime); err == nil {
+		t.Error("the new document accepts the token from before suspend")
+	}
+	createAndResumeActor(t, ctx, clients, atespace, second)
+	otherPath, _, _, _ := mintAndVerify(second, false)
+	if _, err := inboundidentity.Verify(ctx, otherPath, newToken, newMintTime); err == nil {
+		t.Error("the second actor's document accepts the first actor's token")
+	}
 }
 
 // waitForTrust polls the probe until its projected trust bundle equals want;
@@ -252,12 +362,12 @@ func seenUIDFor(t *testing.T, seenUIDs map[string]string, id string) string {
 	return ""
 }
 
-func waitForActorState(t *testing.T, ctx context.Context, clients *e2e.Clients, actorName string, want ateapi.ActorState) {
+func waitForActorState(t *testing.T, ctx context.Context, clients *e2e.Clients, atespace, actorName string, want ateapi.ActorState) {
 	t.Helper()
 	deadline := time.Now().Add(60 * time.Second)
 	for time.Now().Before(deadline) {
 		resp, err := clients.SubstrateAPI.GetActor(ctx, &ateapi.GetActorRequest{
-			Actor: &ateapi.ObjectRef{Atespace: probeNamespace, Name: actorName},
+			Actor: &ateapi.ObjectRef{Atespace: atespace, Name: actorName},
 		})
 		if err == nil && resp.GetStatus().GetState() == want {
 			return
@@ -267,9 +377,9 @@ func waitForActorState(t *testing.T, ctx context.Context, clients *e2e.Clients, 
 	t.Fatalf("timed out waiting for actor %q to reach state %v", actorName, want)
 }
 
-func createAndResumeActor(t *testing.T, ctx context.Context, clients *e2e.Clients, id string) {
+func createAndResumeActor(t *testing.T, ctx context.Context, clients *e2e.Clients, atespace, id string) {
 	t.Helper()
-	ref := &ateapi.ObjectRef{Atespace: probeNamespace, Name: id}
+	ref := &ateapi.ObjectRef{Atespace: atespace, Name: id}
 	// The actor record lives in the ateapi store and outlives the fixture
 	// namespace, so a failed prior run can leak it and wedge every rerun on
 	// AlreadyExists. Best-effort clear it before creating (DeleteActor
@@ -277,8 +387,8 @@ func createAndResumeActor(t *testing.T, ctx context.Context, clients *e2e.Client
 	_, _ = clients.SubstrateAPI.SuspendActor(ctx, &ateapi.SuspendActorRequest{Actor: ref})
 	_, _ = clients.SubstrateAPI.DeleteActor(ctx, &ateapi.DeleteActorRequest{Actor: ref})
 	if _, err := clients.SubstrateAPI.CreateActor(ctx, &ateapi.CreateActorRequest{Actor: &ateapi.Actor{
-		Metadata:      &ateapi.ResourceMetadata{Atespace: probeNamespace, Name: id},
-		ActorTemplate: &ateapi.ObjectRef{Atespace: probeNamespace, Name: probeTemplate},
+		Metadata:      &ateapi.ResourceMetadata{Atespace: atespace, Name: id},
+		ActorTemplate: &ateapi.ObjectRef{Atespace: atespace, Name: probeTemplate},
 	}}); err != nil {
 		t.Fatalf("CreateActor %q: %v", id, err)
 	}
@@ -288,12 +398,12 @@ func createAndResumeActor(t *testing.T, ctx context.Context, clients *e2e.Client
 		// clear above keeps the next run working regardless.
 		_, _ = clients.SubstrateAPI.SuspendActor(ctx, &ateapi.SuspendActorRequest{Actor: ref})
 		if _, err := clients.SubstrateAPI.DeleteActor(ctx, &ateapi.DeleteActorRequest{Actor: ref}); err != nil {
-			t.Logf("cleanup: DeleteActor %q failed, actor leaked (remove with: kubectl ate delete actor %s -a %s): %v", id, id, probeNamespace, err)
+			t.Logf("cleanup: DeleteActor %q failed, actor leaked (remove with: kubectl ate delete actor %s -a %s): %v", id, id, atespace, err)
 		}
 	})
 
 	// Resume from the golden snapshot (the restore path).
-	if _, err := e2e.ResumeActorAwaitCapacity(t, ctx, clients, &ateapi.ResumeActorRequest{Actor: &ateapi.ObjectRef{Atespace: probeNamespace, Name: id}}); err != nil {
+	if _, err := e2e.ResumeActorAwaitCapacity(t, ctx, clients, &ateapi.ResumeActorRequest{Actor: ref}); err != nil {
 		t.Fatalf("ResumeActor %q: %v", id, err)
 	}
 }
@@ -328,8 +438,8 @@ func lookup(ctx context.Context, rc *e2e.RouterClient, id, host string) ([]strin
 }
 
 // probeFile runs the probe's /readfile or /writefile on path.
-func probeFile(ctx context.Context, rc *e2e.RouterClient, id, op, path string) (map[string]string, error) {
-	resp, err := rc.Get(ctx, resources.ActorRef{Atespace: probeNamespace, Name: id}, op+"?path="+url.QueryEscape(path))
+func probeFile(ctx context.Context, rc *e2e.RouterClient, atespace, id, op, path string) (map[string]string, error) {
+	resp, err := rc.Get(ctx, resources.ActorRef{Atespace: atespace, Name: id}, op+"?path="+url.QueryEscape(path))
 	if err != nil {
 		return nil, err
 	}

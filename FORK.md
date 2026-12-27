@@ -394,6 +394,21 @@ new files have no entry: `aws`, `static-worker` and `layerfs-e2e`.
   `imagecache.RemoveAllWritable` holds a limited number of descriptors.
 - **Remove when:** upstream merges it.
 
+### egress-dns-recovery
+
+- **Status:** `candidate`
+- **Upstream files:** `manifests/ate-install/atenet-egress.yaml`,
+  `cmd/atenet/internal/router/{router.go,README.md}`,
+  `cmd/ate-setup/internal/steps/{deploy,overlay}_test.go`,
+  `hack/verify-egress-demo.sh`, `demos/egress/{README.md,test-egress.sh}`,
+  `docs/dev/mitm-egress-test-runbook.md` and
+  `docs/guides/egress-credential-injection.md`.
+- **Reason:** one egress gateway pod stops all actor egress during a rollout
+  or a node drain. The gateway runs two pods with a PodDisruptionBudget. A pod
+  that cannot resolve names stayed ready. ext-proc is now not ready while the
+  Envoy DNS probe cluster keeps failing.
+- **Remove when:** upstream merges it.
+
 ## Proto fields and migrations
 
 Upstream v1.1.0 took numbers that the fork used on v1.0.1. The fork now uses:

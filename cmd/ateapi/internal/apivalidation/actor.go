@@ -96,6 +96,16 @@ func ValidateMintActorCertificateRequest(ctx context.Context, gates *preview.Gat
 	return Validate_MintActorCertificateRequest(ctx, op, nil, req, nil)
 }
 
+func ValidateMintActorInboundJwtRequest(ctx context.Context, gates *preview.Gates, req *ateapi.MintActorInboundJwtRequest) field.ErrorList {
+	op := MakeCreateOp(ctx, gates)
+	return Validate_MintActorInboundJwtRequest(ctx, op, nil, req, nil)
+}
+
+func ValidateGetActorInboundIdentityRequest(ctx context.Context, gates *preview.Gates, req *ateapi.GetActorInboundIdentityRequest) field.ErrorList {
+	op := MakeCreateOp(ctx, gates)
+	return Validate_GetActorInboundIdentityRequest(ctx, op, nil, req, nil)
+}
+
 func ValidateMintWorkerActorCertificateRequest(ctx context.Context, gates *preview.Gates, req *ateapi.MintWorkerActorCertificateRequest) field.ErrorList {
 	op := MakeCreateOp(ctx, gates)
 	return Validate_MintWorkerActorCertificateRequest(ctx, op, nil, req, nil)

@@ -27,6 +27,8 @@ import (
 	"go.ate.dev/substrate/internal/apierror"
 	"go.ate.dev/substrate/internal/ateattr"
 	"go.ate.dev/substrate/internal/inboundidentity"
+	"go.ate.dev/substrate/internal/preview"
+	"go.ate.dev/substrate/internal/principal"
 	"go.ate.dev/substrate/internal/proto/ateletpb"
 	"go.ate.dev/substrate/internal/resources"
 	"google.golang.org/grpc/codes"
@@ -37,6 +39,20 @@ const (
 	inboundTemplateUID = "11111111-1111-4111-8111-111111111111"
 	inboundCaller      = "spiffe://example.test/ns/app/sa/frontend"
 )
+
+func TestMintActorInboundJwtRejectsJWTPrincipal(t *testing.T) {
+	ctx := principal.InjectContext(context.Background(), principal.PrincipalInfo{
+		ID: inboundCaller, Kind: principal.KindJWT,
+	})
+	s := &RPCService{gates: preview.NewForTest(t)}
+	_, err := s.MintActorInboundJwt(ctx, &ateapi.MintActorInboundJwtRequest{
+		Actor:    &ateapi.ObjectRef{Atespace: "team-a", Name: "specialist"},
+		ActorUid: inboundTemplateUID,
+	})
+	if apierror.Code(err) != codes.PermissionDenied {
+		t.Fatalf("MintActorInboundJwt() = %v, want PermissionDenied", err)
+	}
+}
 
 func inboundTemplate() *ateapi.ActorTemplate {
 	return &ateapi.ActorTemplate{

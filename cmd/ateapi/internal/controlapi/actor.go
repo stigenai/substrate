@@ -32,8 +32,11 @@ import (
 	"go.ate.dev/substrate/internal/actoridjwt"
 	"go.ate.dev/substrate/internal/apierror"
 	"go.ate.dev/substrate/internal/ateattr"
+	"go.ate.dev/substrate/internal/inboundidentity"
 	"go.ate.dev/substrate/internal/preview"
+	"go.ate.dev/substrate/internal/principal"
 	"go.ate.dev/substrate/internal/resources"
+	"go.ate.dev/substrate/internal/supervisorbootstrap"
 	"go.opentelemetry.io/otel/attribute"
 	"google.golang.org/grpc/credentials"
 	"google.golang.org/grpc/peer"
@@ -615,6 +618,93 @@ func (s *RPCService) MintActorJwt(ctx context.Context, req *ateapi.MintActorJwtR
 		ActorJwt:   actorJWT,
 		ExpireTime: timestamppb.New(expiresAt),
 	}, nil
+}
+
+// inboundTokenLifetime matches the longest lifetime that
+// pkg/inboundidentity.Verify accepts.
+const inboundTokenLifetime = 300 * time.Second
+
+// MintActorInboundJwt issues a token that lets the calling mTLS client
+// authenticate to one activation of an actor. The authorization interceptor
+// already required can_mint_actor_inbound_jwt.
+func (s *RPCService) MintActorInboundJwt(ctx context.Context, req *ateapi.MintActorInboundJwtRequest) (*ateapi.MintActorInboundJwtResponse, error) {
+	if errs := apivalidation.ValidateMintActorInboundJwtRequest(ctx, s.gates, req); len(errs) > 0 {
+		return nil, resources.ToAPIError(errs)
+	}
+	actorRef := resources.ActorRefFromObjectRef(req.GetActor())
+	caller, ok := principal.FromContext(ctx)
+	refuse := func(err error) (*ateapi.MintActorInboundJwtResponse, error) {
+		slog.WarnContext(ctx, "Refused an inbound actor token", slog.String("caller", caller.ID), slog.String("actor", actorRef.String()), slog.Any("reason", err))
+		return nil, err
+	}
+	// Principal IDs are not qualified by issuer, so a JWT subject can equal a
+	// listed SPIFFE ID.
+	if !ok || caller.Kind != principal.KindMTLS {
+		return refuse(apierror.PermissionDenied("inbound actor tokens require an mTLS client"))
+	}
+	actor, err := s.impl.GetActor(ctx, actorRef)
+	if errors.Is(err, store.ErrNotFound) {
+		return refuse(apierror.NotFound("actor not found").WithCause(err))
+	} else if err != nil {
+		return refuse(apierror.Unavailable("while retrieving actor: %w", err))
+	}
+	template, err := s.impl.GetActorTemplate(ctx, resources.ActorTemplateRefFromObjectRef(actor.GetActorTemplate()))
+	if errors.Is(err, store.ErrNotFound) {
+		return refuse(apierror.FailedPrecondition("actor template not found").WithCause(err))
+	} else if err != nil {
+		return refuse(apierror.Unavailable("while retrieving actor template: %w", err))
+	}
+	source, err := inboundidentity.Describe(template)
+	if err != nil {
+		return refuse(apierror.FailedPrecondition("ActorTemplate has invalid inbound identity: %v", err))
+	}
+	if source == nil {
+		return refuse(apierror.FailedPrecondition("actor template has no inbound identity source"))
+	}
+	if !slices.Contains(source.GetAllowedCallerSpiffeIds(), caller.ID) {
+		return refuse(apierror.PermissionDenied("caller is not permitted by the actor template"))
+	}
+	meta := actor.GetMetadata()
+	if meta.GetUid() != req.GetActorUid() {
+		return refuse(apierror.Aborted("conflict; actor has been deleted and recreated"))
+	}
+	activation := actor.GetStatus().GetInboundActivation()
+	if supervisorbootstrap.IsGoldenActor(template, actor) {
+		return refuse(apierror.FailedPrecondition("golden actors have no inbound identity"))
+	}
+	if actor.GetStatus().GetState() != ateapi.ActorState_ACTOR_STATE_RUNNING || activation.GetActivationId() == "" {
+		return refuse(apierror.FailedPrecondition("actor is not running with an inbound activation"))
+	}
+	if activation.GetTemplateUid() != template.GetMetadata().GetUid() {
+		return refuse(apierror.FailedPrecondition("actor activation predates its template; suspend and resume the actor"))
+	}
+
+	now := time.Now().Truncate(time.Second)
+	expiresAt := now.Add(inboundTokenLifetime)
+	claims := &actoridjwt.Claims{
+		Kind:       actoridjwt.KindInboundCaller,
+		Issuer:     s.actorJWTIssuer,
+		Subject:    fmt.Sprintf("%s/%s/%s", actoridjwt.KindInboundCaller.SubjectPrefix(), meta.GetAtespace(), meta.GetName()),
+		Audiences:  []string{inboundidentity.Audience(meta.GetAtespace(), meta.GetName())},
+		Expiration: expiresAt,
+		NotBefore:  now,
+		IssuedAt:   now,
+		JTI:        rand.Text(),
+		Substrate: actoridjwt.SubstrateClaims{
+			Atespace:     meta.GetAtespace(),
+			ActorName:    meta.GetName(),
+			ActorUID:     meta.GetUid(),
+			ActivationID: activation.GetActivationId(),
+			Caller:       caller.ID,
+		},
+	}
+	token, err := s.actorIDJWTPool.SignJWT(claims)
+	if err != nil {
+		return refuse(apierror.Unavailable("while signing inbound actor token: %w", err))
+	}
+	slog.InfoContext(ctx, "Minted an inbound actor token", slog.String("caller", caller.ID), slog.String("actor", actorRef.String()),
+		slog.String("activation_id", activation.GetActivationId()), slog.String("jti", claims.JTI), slog.Time("expire_time", expiresAt))
+	return &ateapi.MintActorInboundJwtResponse{InboundJwt: token, ExpireTime: timestamppb.New(expiresAt)}, nil
 }
 
 func (s *RPCService) MintActorCertificate(ctx context.Context, req *ateapi.MintActorCertificateRequest) (*ateapi.MintActorCertificateResponse, error) {

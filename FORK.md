@@ -384,6 +384,14 @@ new files have no entry: `aws`, `static-worker` and `layerfs-e2e`.
   but no upstream release has it yet.
 - **Remove when:** the stack moves to an upstream tag with ca89b3db24.
 
+### actor-isolation-delete
+
+- **Status:** `test-only`
+- **Upstream files:** `internal/e2e/suites/security/actor_isolation_test.go`
+- **Reason:** `DeleteActor` can return `Aborted` while another operation holds
+  the victim's lease. Retry that call before the snapshot removal check.
+- **Remove when:** upstream retries the victim delete on lease conflict.
+
 ## Proto fields and migrations
 
 Upstream v1.1.0 took numbers that the fork used on v1.0.1. The fork now uses:

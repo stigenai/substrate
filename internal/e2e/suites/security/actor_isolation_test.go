@@ -531,7 +531,7 @@ func testDeletedActorSnapshotsRemoved(t *testing.T, ctx context.Context, clients
 	}
 
 	victimRef := &ateapi.ObjectRef{Atespace: atespace, Name: victim}
-	if _, err := clients.SubstrateAPI.DeleteActor(ctx, &ateapi.DeleteActorRequest{Actor: victimRef}); err != nil {
+	if _, err := e2e.RetryAborted(t, ctx, clients.SubstrateAPI.DeleteActor, &ateapi.DeleteActorRequest{Actor: victimRef}); err != nil {
 		t.Fatalf("DeleteActor %s/%s: %v", atespace, victim, err)
 	}
 

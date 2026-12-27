@@ -392,6 +392,16 @@ new files have no entry: `aws`, `static-worker` and `layerfs-e2e`.
   the victim's lease. Retry that call before the snapshot removal check.
 - **Remove when:** upstream retries the victim delete on lease conflict.
 
+### microvm-rootfs
+
+- **Status:** `candidate`
+- **Upstream files:** `cmd/ateworker-microvm/{rootfsupper,checkpoint,restore}.go` and
+  `rootfsupper_test.go`.
+- **Reason:** an actor writes the rootfs upper dir. `os.RemoveAll` holds one
+  descriptor for each level, so a deep tree stops the removal with EMFILE.
+  `imagecache.RemoveAllWritable` holds a limited number of descriptors.
+- **Remove when:** upstream merges it.
+
 ### egress-dns-recovery
 
 - **Status:** `candidate`

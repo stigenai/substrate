@@ -54,6 +54,7 @@ import (
 	"strings"
 
 	"go.ate.dev/substrate/cmd/ateworker-microvm/internal/kata"
+	"go.ate.dev/substrate/internal/imagecache"
 	"go.ate.dev/substrate/internal/proto/ateworkerpb"
 	"go.ate.dev/substrate/internal/tarutil"
 )
@@ -99,7 +100,7 @@ func stageRootfsUpper(actorDirs *ateworkerpb.ActorDirs, snapshotDir string, cont
 // staging (kata.StageMergedRootfs).
 func resetRootfsUpperDir(actorDirs *ateworkerpb.ActorDirs) error {
 	dir := rootfsUpperDir(actorDirs)
-	if err := os.RemoveAll(dir); err != nil {
+	if err := imagecache.RemoveAllWritable(dir); err != nil {
 		return fmt.Errorf("while clearing rootfs upper dir %q: %w", dir, err)
 	}
 	if err := os.MkdirAll(dir, 0o700); err != nil {
@@ -134,7 +135,7 @@ func (s *AteWorkerService) tarRootfsUpper(ctx context.Context, dir, checkpointDi
 // would corrupt the overlay state the guest's find-paths re-opens. Every
 // directory above the upperdirs is created here, never taken from the tar.
 func untarRootfsUpper(dir, snapshotDir string, containers []string) error {
-	if err := os.RemoveAll(dir); err != nil {
+	if err := imagecache.RemoveAllWritable(dir); err != nil {
 		return fmt.Errorf("while clearing rootfs upper dir %q: %w", dir, err)
 	}
 	if err := os.MkdirAll(dir, 0o700); err != nil {

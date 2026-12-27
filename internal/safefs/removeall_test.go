@@ -363,6 +363,7 @@ func TestOpenDirRefusesReplacedEntry(t *testing.T) {
 			if err := tc.replace(t, filepath.Join(path, "d"), outside); err != nil {
 				t.Fatal(err)
 			}
+			before := openFiles(t)
 			child, f, err := openDir(root, parent, "d", "d", info)
 			if child != nil || f != nil {
 				child.Close()
@@ -371,6 +372,9 @@ func TestOpenDirRefusesReplacedEntry(t *testing.T) {
 			}
 			if err != nil {
 				t.Fatalf("openDir() = %v, want no error", err)
+			}
+			if after := openFiles(t); after != before {
+				t.Errorf("open descriptors: %d before, %d after", before, after)
 			}
 		})
 	}
@@ -501,6 +505,31 @@ func TestRemoveEntryReturnsError(t *testing.T) {
 // An entry can go away between the Lstat and the removal.
 func TestRemoveEntryIgnoresMissing(t *testing.T) {
 	if err := removeEntry(openRoot(t, t.TempDir()), "gone"); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// An entry can go away between the Lstat and the move.
+func TestRemoveDirIgnoresMissingAtDepthLimit(t *testing.T) {
+	path := t.TempDir()
+	d := filepath.Join(path, "d")
+	if err := os.Mkdir(d, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	root := openRoot(t, path)
+	parent, err := root.Open(".")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer parent.Close()
+	info, err := root.Lstat("d")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(d); err != nil {
+		t.Fatal(err)
+	}
+	if err := removeDir(root, parent, parent, "d", info, maxRemoveDepth); err != nil {
 		t.Fatal(err)
 	}
 }

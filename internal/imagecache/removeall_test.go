@@ -15,8 +15,10 @@
 package imagecache
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"golang.org/x/sys/unix"
@@ -96,6 +98,14 @@ func TestRemoveAllWritableParentNotDir(t *testing.T) {
 	}
 }
 
+func TestRemoveAllWritableReturnsError(t *testing.T) {
+	// The name is longer than NAME_MAX.
+	path := filepath.Join(t.TempDir(), strings.Repeat("n", 300))
+	if err := RemoveAllWritable(path); !errors.Is(err, unix.ENAMETOOLONG) {
+		t.Fatalf("RemoveAllWritable() = %v, want ENAMETOOLONG", err)
+	}
+}
+
 func TestRemoveAllWritableTrailingSlash(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "tree")
 	if err := os.Mkdir(path, 0o755); err != nil {
@@ -154,11 +164,24 @@ func makeDeepTree(t *testing.T, path string) {
 	})
 }
 
+func openFiles(t *testing.T) int {
+	t.Helper()
+	entries, err := os.ReadDir("/dev/fd")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return len(entries)
+}
+
 func TestRemoveAllWritableDeepTree(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "tree")
 	makeDeepTree(t, path)
+	before := openFiles(t)
 	if err := RemoveAllWritable(path); err != nil {
 		t.Fatal(err)
+	}
+	if after := openFiles(t); after != before {
+		t.Errorf("open descriptors: %d before, %d after", before, after)
 	}
 	if _, err := os.Lstat(path); !os.IsNotExist(err) {
 		t.Fatalf("path still exists: %v", err)

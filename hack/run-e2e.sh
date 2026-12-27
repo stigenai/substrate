@@ -93,9 +93,6 @@ if [[ "$#" -gt 0 ]]; then
     fi
 fi
 
-# TEMPORARY: run only the parking test.
-target_path="./internal/e2e/suites/parking"
-
 go_test_args=()
 e2e_args=()
 found_args_sep=false
@@ -147,7 +144,7 @@ fi
 # suite timeout instead, which skips t.Cleanup, potentially leaking resources.
 # Explicitly setting the E2E_TIMEOUT (default 30m) here avoids this suite-level and
 # test-level timeout conflict.
-default_go_test_args=(-run '^TestRequestParking$' -count=10)
+default_go_test_args=()
 if [[ "${has_p_flag}" == "false" ]]; then
     default_go_test_args+=("-p" "${E2E_PARALLELISM:-4}")
 fi

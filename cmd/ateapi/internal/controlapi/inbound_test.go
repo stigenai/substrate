@@ -30,6 +30,7 @@ import (
 	"go.ate.dev/substrate/internal/preview"
 	"go.ate.dev/substrate/internal/principal"
 	"go.ate.dev/substrate/internal/proto/ateletpb"
+	"go.ate.dev/substrate/internal/protoredact"
 	"go.ate.dev/substrate/internal/resources"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/protobuf/proto"
@@ -51,6 +52,18 @@ func TestMintActorInboundJwtRejectsJWTPrincipal(t *testing.T) {
 	})
 	if apierror.Code(err) != codes.PermissionDenied {
 		t.Fatalf("MintActorInboundJwt() = %v, want PermissionDenied", err)
+	}
+}
+
+func TestMintActorInboundJwtResponseRedacted(t *testing.T) {
+	const token = "synthetic.inbound.token"
+	response := &ateapi.MintActorInboundJwtResponse{InboundJwt: token}
+	redacted, changed := protoredact.Redacted(response)
+	if !changed || redacted.(*ateapi.MintActorInboundJwtResponse).GetInboundJwt() != protoredact.Placeholder {
+		t.Fatal("inbound token was not redacted")
+	}
+	if response.GetInboundJwt() != token {
+		t.Fatal("redaction changed the original response")
 	}
 }
 

@@ -1177,6 +1177,46 @@ func TestValidateRevertActorRequest(t *testing.T) {
 	}
 }
 
+func TestValidateInboundIdentityRequests(t *testing.T) {
+	const uid = "3b9f1e77-2c4d-4a80-91be-6d5c8f0a7e21"
+	tests := []struct {
+		name         string
+		edit         func(*ateapi.GetActorInboundIdentityRequest)
+		want         field.ErrorList
+		documentOnly bool
+	}{
+		{name: "valid", edit: func(*ateapi.GetActorInboundIdentityRequest) {}},
+		{name: "missing actor", edit: func(r *ateapi.GetActorInboundIdentityRequest) { r.Actor = nil },
+			want: field.ErrorList{field.Required(field.NewPath("actor"), "")}},
+		{name: "missing atespace", edit: func(r *ateapi.GetActorInboundIdentityRequest) { r.Actor.Atespace = "" },
+			want: field.ErrorList{field.Required(field.NewPath("actor", "atespace"), "")}},
+		{name: "missing actor UID", edit: func(r *ateapi.GetActorInboundIdentityRequest) { r.ActorUid = "" },
+			want: field.ErrorList{field.Required(field.NewPath("actor_uid"), "")}},
+		{name: "invalid actor UID", edit: func(r *ateapi.GetActorInboundIdentityRequest) { r.ActorUid = "invalid" },
+			want: field.ErrorList{field.Invalid(field.NewPath("actor_uid"), nil, "").WithOrigin("format=k8s-uuid")}},
+		{name: "missing activation ID", edit: func(r *ateapi.GetActorInboundIdentityRequest) { r.ActivationId = "" },
+			want: field.ErrorList{field.Required(field.NewPath("activation_id"), "")}, documentOnly: true},
+		{name: "invalid activation ID", edit: func(r *ateapi.GetActorInboundIdentityRequest) { r.ActivationId = "invalid" },
+			want: field.ErrorList{field.Invalid(field.NewPath("activation_id"), nil, "").WithOrigin("format=k8s-uuid")}, documentOnly: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			ctx := context.Background()
+			gates := preview.NewForTest(t)
+			req := &ateapi.GetActorInboundIdentityRequest{
+				Actor:    &ateapi.ObjectRef{Atespace: "ns1", Name: "id1"},
+				ActorUid: uid, ActivationId: uid,
+			}
+			tt.edit(req)
+			assertValidateErr(t, ValidateGetActorInboundIdentityRequest(ctx, gates, req), tt.want)
+			if !tt.documentOnly {
+				mint := &ateapi.MintActorInboundJwtRequest{Actor: req.Actor, ActorUid: req.ActorUid}
+				assertValidateErr(t, ValidateMintActorInboundJwtRequest(ctx, gates, mint), tt.want)
+			}
+		})
+	}
+}
+
 func TestValidateMintActorCertificateRequest(t *testing.T) {
 	validUID := "3b9f1e77-2c4d-4a80-91be-6d5c8f0a7e21"
 	tests := []struct {

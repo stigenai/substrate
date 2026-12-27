@@ -48,7 +48,11 @@ kubectl-ate --context "${CTX}" create actor "${ACTOR}" \
 sleep 10
 
 echo "== snapshot gateway authentication log offset =="
-BEFORE=$(${K} -n ate-system logs deployment/atenet-egress -c ext-proc --tail=-1 2>/dev/null | wc -l | tr -d ' ')
+# The gateway has more than one pod, so read the logs of all of them.
+egress_logs() {
+  ${K} -n ate-system logs -l app=atenet-egress -c ext-proc --prefix --tail=-1 "$@"
+}
+SINCE=$(date -u +%Y-%m-%dT%H:%M:%SZ)
 
 echo "== drive actor egress: GET ${TARGET_URL} via the actor =="
 kubectl-ate --context "${CTX}" proxy actor "${ACTOR}" 18000:80 --atespace "${ATESPACE}" >/tmp/pf.log 2>&1 &
@@ -68,21 +72,21 @@ echo "== NEW egress tunnel log lines (proof of CONNECT+mTLS+identity+policy) =="
 # for this actor before declaring failure.
 NEW=""
 for _ in $(seq 1 15); do
-  NEW=$(${K} -n ate-system logs deployment/atenet-egress -c ext-proc --tail=-1 2>/dev/null \
-    | tail -n +"$((BEFORE + 1))" | grep 'egress tunnel opened' || true)
+  NEW=$(egress_logs --since-time="${SINCE}" 2>/dev/null \
+    | grep 'egress tunnel opened' || true)
   [ -n "${NEW}" ] && break
   sleep 2
 done
 if [ -n "${NEW}" ]; then
   echo "${NEW}"
-elif ${K} -n ate-system logs deployment/atenet-egress -c ext-proc --tail=-1 2>/dev/null \
+elif egress_logs 2>/dev/null \
   | grep 'egress tunnel opened' | grep -q "${ATESPACE}.*${ACTOR}\|${ACTOR}.*${ATESPACE}"; then
   echo "   no new CONNECT — the actor reused an already-open tunnel; its existing entries:"
-  ${K} -n ate-system logs deployment/atenet-egress -c ext-proc --tail=-1 \
+  egress_logs \
     | grep 'egress tunnel opened' | grep "${ATESPACE}.*${ACTOR}\|${ACTOR}.*${ATESPACE}" | tail -3
 else
   echo "!! no egress tunnel lines for ${ATESPACE}/${ACTOR} — dumping recent ext_proc logs:"
-  ${K} -n ate-system logs deployment/atenet-egress -c ext-proc --tail=20
+  ${K} -n ate-system logs -l app=atenet-egress -c ext-proc --prefix --tail=20
   exit 1
 fi
 echo "== PASS: actor egress traversed the egress gateway =="

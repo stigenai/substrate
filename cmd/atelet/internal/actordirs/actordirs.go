@@ -90,7 +90,9 @@ func ResetActorDirsKeepingVolumes(actorUID string) error {
 	if err := ResetDir("restore-state dir", ateletpath.RestoreStateDir(actorUID), os.RemoveAll, 0o700); err != nil {
 		return err
 	}
-	if err := ResetDir("durable-dir volumes mount dir", ateletpath.DurableDirVolumeMountsDir(actorUID), os.RemoveAll, 0o755); err != nil {
+	// The guest writes this tree, so it can be deeper than the descriptor
+	// limit, which os.RemoveAll cannot remove.
+	if err := ResetDir("durable-dir volumes mount dir", ateletpath.DurableDirVolumeMountsDir(actorUID), imagecache.RemoveAllWritable, 0o755); err != nil {
 		return err
 	}
 	// World-readable (0o755): bind-mounted read-only into the actor, whose

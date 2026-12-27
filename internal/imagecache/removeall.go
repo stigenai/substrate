@@ -15,6 +15,8 @@
 package imagecache
 
 import (
+	"errors"
+	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -30,21 +32,21 @@ import (
 // capabilities manifests/ate-install/atelet.yaml grants atelet. An
 // unprivileged caller owns every entry it unpacked.
 //
-// The tree can be one that an actor wrote, so the walk never follows a
-// symlink, and each chmod stays inside the directory that holds the entry.
+// The tree can be one that an actor wrote. safefs.RemoveAll follows no symlink
+// and holds a limited number of descriptors at any depth.
 func RemoveAllWritable(path string) error {
-	// Make dirs traversable/writable top-down (Walk calls fn for a directory
-	// before reading it, so chmod here lets the walk descend into otherwise-
-	// unreadable dirs). Best-effort: ignore errors and let os.RemoveAll surface
-	// real ones.
-	if parent, err := os.OpenRoot(filepath.Dir(path)); err == nil {
-		_ = safefs.Walk(parent, filepath.Base(path), func(dir *os.Root, name, _ string, info fs.FileInfo) error {
-			if info.IsDir() {
-				_ = dir.Chmod(name, 0o700)
-			}
-			return nil
-		})
-		parent.Close()
+	// Without Clean, a trailing slash makes Dir return the tree itself.
+	path = filepath.Clean(path)
+	parent, err := os.OpenRoot(filepath.Dir(path))
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
 	}
-	return os.RemoveAll(path)
+	if err != nil {
+		return err
+	}
+	defer parent.Close()
+	if err := safefs.RemoveAll(parent, filepath.Base(path)); err != nil {
+		return fmt.Errorf("while removing %s: %w", path, err)
+	}
+	return nil
 }

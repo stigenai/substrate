@@ -117,8 +117,10 @@ done
 ${KATE} get actors -a "${ATESPACE}" 2>/dev/null | grep "${ACTOR}" || true
 actor_running || { echo "actor did not reach RUNNING"; exit 1; }
 
-egress_log_since() { ${K} -n ate-system logs deployment/atenet-egress -c "${DATAPLANE}" --tail=-1 2>/dev/null | grep -E "${ACCESS_LOG_PATTERN}" | tail -n +"$(( $1 + 1 ))"; }
-egress_log_count() { ${K} -n ate-system logs deployment/atenet-egress -c "${DATAPLANE}" --tail=-1 2>/dev/null | grep -Ec "${ACCESS_LOG_PATTERN}" || true; }
+# The gateway has more than one pod. Sort by time, so that new lines come last.
+egress_logs() { ${K} -n ate-system logs -l app=atenet-egress -c "${DATAPLANE}" --timestamps --tail=-1 2>/dev/null | sort; }
+egress_log_since() { egress_logs | grep -E "${ACCESS_LOG_PATTERN}" | tail -n +"$(( $1 + 1 ))"; }
+egress_log_count() { egress_logs | grep -Ec "${ACCESS_LOG_PATTERN}" || true; }
 # wait_egress_log <before-count> <grep-pattern>: retry for log-shipping lag.
 wait_egress_log() { for _ in $(seq 1 10); do if egress_log_since "$1" | grep -qE "$2"; then egress_log_since "$1" | grep -E "$2" | tail -1; return 0; fi; sleep 1; done; return 1; }
 
@@ -134,9 +136,10 @@ CODE=$(curl -s -o /tmp/egress-body.txt -w '%{http_code}' -X POST http://localhos
 kill "${PF}" >/dev/null 2>&1 || true
 sleep 1
 info "actor round-trip HTTP ${CODE}"
-GW_IP=$(${K} -n ate-system get pod -l app=atenet-egress -o jsonpath='{.items[0].status.podIP}')
+# The IP of each gateway pod, joined with "|".
+GW_IP=$(${K} -n ate-system get pod -l app=atenet-egress -o jsonpath='{.items[*].status.podIP}' | tr ' ' '|')
 if [[ "${CODE}" == "200" ]]; then pass "actor fetched the target (HTTP 200)"; else fail "expected HTTP 200, got ${CODE}"; fi
-if grep -q "RemoteAddr: ${GW_IP}" /tmp/egress-body.txt 2>/dev/null; then
+if grep -qE "RemoteAddr: (${GW_IP})" /tmp/egress-body.txt 2>/dev/null; then
   pass "target saw the egress gateway (${GW_IP}) as its client — traffic went through the gateway"
 else
   info "target body RemoteAddr: $(grep -o 'RemoteAddr: [0-9.]*' /tmp/egress-body.txt 2>/dev/null || echo '?') (gateway IP ${GW_IP})"

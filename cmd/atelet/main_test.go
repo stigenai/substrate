@@ -49,6 +49,7 @@ import (
 	"go.ate.dev/substrate/internal/resources"
 	"go.ate.dev/substrate/internal/serverboot"
 	"go.ate.dev/substrate/pkg/objectstorage"
+	"golang.org/x/sys/unix"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/credentials/insecure"
@@ -1012,6 +1013,67 @@ func TestResetActorDirsCreatesBothTrees(t *testing.T) {
 			}
 		}
 	}
+}
+
+func TestResetActorDirsRemovesDeepDurableDir(t *testing.T) {
+	useTempNodeDirs(t)
+	const actorUID = "actor-uid-deep"
+	if err := actordirs.ResetActorDirs(actorUID); err != nil {
+		t.Fatalf("ResetActorDirs(%q) failed: %v", actorUID, err)
+	}
+	path := filepath.Join(ateletpath.DurableDirVolumeMountsDir(actorUID), "tree")
+	makeDeepTree(t, path)
+	if err := actordirs.ResetActorDirs(actorUID); err != nil {
+		t.Fatalf("ResetActorDirs(%q) failed: %v", actorUID, err)
+	}
+	if _, err := os.Lstat(path); !os.IsNotExist(err) {
+		t.Fatalf("deep tree still exists: %v", err)
+	}
+}
+
+// makeDeepTree makes a chain of 1500 directories at path, with a file at the
+// bottom. It then limits the process to 256 descriptors, which os.RemoveAll
+// cannot remove the chain with. Its callers must not call t.Parallel.
+func makeDeepTree(t *testing.T, path string) {
+	t.Helper()
+	if err := os.Mkdir(path, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	dir, err := os.OpenRoot(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Make one level at a time, so no path is longer than PATH_MAX.
+	for range 1500 {
+		if err := dir.Mkdir("d", 0o755); err != nil {
+			t.Fatal(err)
+		}
+		child, err := dir.OpenRoot("d")
+		if err != nil {
+			t.Fatal(err)
+		}
+		dir.Close()
+		dir = child
+	}
+	if err := dir.WriteFile("bottom", nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	dir.Close()
+
+	var old unix.Rlimit
+	if err := unix.Getrlimit(unix.RLIMIT_NOFILE, &old); err != nil {
+		t.Fatal(err)
+	}
+	low := old
+	low.Cur = 256
+	if err := unix.Setrlimit(unix.RLIMIT_NOFILE, &low); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := unix.Setrlimit(unix.RLIMIT_NOFILE, &old); err != nil {
+			t.Error(err)
+		}
+	})
 }
 
 func TestRemoveActorDirsKeepsActorDirWhenSnapshotTreeRemains(t *testing.T) {

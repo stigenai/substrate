@@ -20,7 +20,16 @@ import (
 	"errors"
 	"io/fs"
 	"os"
+
+	"golang.org/x/sys/unix"
 )
+
+// chmodOwner sets mode 0700 on name in parent and follows no symlink. There is
+// no O_PATH here, so it does not compare the inode with info. It is best
+// effort: the caller's next operation reports the failure.
+func chmodOwner(parent *os.File, name string, _ fs.FileInfo) {
+	_ = unix.Fchmodat(int(parent.Fd()), name, 0o700, unix.AT_SYMLINK_NOFOLLOW)
+}
 
 // childRoot returns a root for name in dir. It returns nil if that directory
 // is not st. There is no /proc here, so the comparison catches a swap after

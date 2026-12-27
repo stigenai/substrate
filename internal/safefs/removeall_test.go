@@ -411,31 +411,57 @@ func TestCheckedRootRefusesSymlinkToSeenDir(t *testing.T) {
 
 // The actor can replace a directory between the Lstat and the open.
 func TestRemoveDirKeepsReplacedDir(t *testing.T) {
-	path := t.TempDir()
-	d := filepath.Join(path, "d")
-	if err := os.Mkdir(d, 0o755); err != nil {
-		t.Fatal(err)
+	tests := []struct {
+		name string
+		// link makes the replacement a symlink to the directory.
+		link bool
+	}{
+		{name: "another directory"},
+		{name: "symlink to a sibling", link: true},
 	}
-	root := openRoot(t, path)
-	parent, err := root.Open(".")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer parent.Close()
-	info, err := root.Lstat("d")
-	if err != nil {
-		t.Fatal(err)
-	}
-	// Keep the old directory, so that no new entry gets its inode.
-	if err := os.Rename(d, filepath.Join(path, "old")); err != nil {
-		t.Fatal(err)
-	}
-	mustWrite(t, filepath.Join(d, "keep"))
-	if err := removeDir(root, parent, nil, "d", info, 0); err == nil {
-		t.Fatal("removeDir() = nil, want an error")
-	}
-	if _, err := os.Stat(filepath.Join(d, "keep")); err != nil {
-		t.Fatal(err)
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			path := t.TempDir()
+			d := filepath.Join(path, "d")
+			if err := os.Mkdir(d, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			root := openRoot(t, path)
+			parent, err := root.Open(".")
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer parent.Close()
+			info, err := root.Lstat("d")
+			if err != nil {
+				t.Fatal(err)
+			}
+			// Keep the old directory, so that no new entry gets its inode.
+			if err := os.Rename(d, filepath.Join(path, "old")); err != nil {
+				t.Fatal(err)
+			}
+			other := d
+			if tc.link {
+				other = filepath.Join(path, "sibling")
+				if err := os.Symlink("sibling", d); err != nil {
+					t.Fatal(err)
+				}
+			}
+			mustWrite(t, filepath.Join(other, "keep"))
+			if err := os.Chmod(other, 0o500); err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { os.Chmod(other, 0o755) })
+			if err := removeDir(root, parent, nil, "d", info, 0); err == nil {
+				t.Fatal("removeDir() = nil, want an error")
+			}
+			if _, err := os.Stat(filepath.Join(other, "keep")); err != nil {
+				t.Fatal(err)
+			}
+			if fi, err := os.Stat(other); err != nil || fi.Mode().Perm() != 0o500 {
+				t.Fatalf("replacement changed: %v %v", fi, err)
+			}
+		})
 	}
 }
 

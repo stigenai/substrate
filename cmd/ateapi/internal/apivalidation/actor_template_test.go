@@ -321,6 +321,31 @@ func TestValidateCreateActorTemplateRequest_InboundIdentityPreview(t *testing.T)
 	assertValidateErr(t, ValidateCreateActorTemplateRequest(context.Background(), previewForTest(t, ""), req),
 		field.ErrorList{field.Forbidden(path, "")})
 	assertValidateErr(t, ValidateCreateActorTemplateRequest(context.Background(), previewForTest(t, "ALL"), req), nil)
+	callers := volume.SystemInfo.DataSources[0].InboundIdentity
+	t.Run("duplicate callers", func(t *testing.T) {
+		caller := callers.AllowedCallerSpiffeIds[0]
+		callers.AllowedCallerSpiffeIds = []string{caller, caller}
+		errs := ValidateCreateActorTemplateRequest(context.Background(), previewForTest(t, "ALL"), req)
+		for _, err := range errs {
+			if err.Type == field.ErrorTypeDuplicate && err.Field == path.Child("allowed_caller_spiffe_ids").Index(1).String() {
+				return
+			}
+		}
+		t.Fatalf("expected duplicate caller error, got %v", errs)
+	})
+	t.Run("too many callers", func(t *testing.T) {
+		callers.AllowedCallerSpiffeIds = make([]string, 17)
+		for i := range callers.AllowedCallerSpiffeIds {
+			callers.AllowedCallerSpiffeIds[i] = fmt.Sprintf("spiffe://example.test/caller-%d", i)
+		}
+		errs := ValidateCreateActorTemplateRequest(context.Background(), previewForTest(t, "ALL"), req)
+		for _, err := range errs {
+			if err.Type == field.ErrorTypeTooMany && err.Field == path.Child("allowed_caller_spiffe_ids").String() {
+				return
+			}
+		}
+		t.Fatalf("expected too many callers error, got %v", errs)
+	})
 }
 
 func TestValidateCreateActorTemplateRequest_PerTemplateSnapshotLocation(t *testing.T) {

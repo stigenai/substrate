@@ -207,6 +207,7 @@ We provide several sample applications demonstrating Agent Substrate's capabilit
 * [Extending Substrate](docs/security/extensibility.md): How to augment or replace the built-in ingress and egress gateways.
 * [Authentication Guide](docs/guides/authentication.md): Which credential people, pods and CI jobs should use with the Substrate API, and how to trust more JWT issuers.
 * [Actor JWTs](docs/guides/actor-jwts.md): What an actor JWT contains, how relying parties verify it, and how to rotate the signing key.
+* [Actor inbound identity](docs/guides/actor-inbound-identity.md) explains how an actor verifies inbound callers.
 * [Federating actor JWTs](docs/guides/actor-jwt-federation.md): Serve the actor JWT issuer publicly and set up a relying party outside the cluster to trust it.
 * [Rotating the actor JWT signing key](docs/guides/actor-jwt-key-rotation.md): The rotation steps, how long to wait between them, and replacing a compromised key.
 * [Egress Traffic](docs/guides/egress-traffic.md): Which protocols an Actor may reach the outside world with and which are blocked.

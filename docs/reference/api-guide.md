@@ -291,6 +291,14 @@ To deliver identity information, including credentials, to a running actor, you 
 
 Available information sources:
 
+#### inboundIdentity
+
+With the `ActorInboundIdentity` preview gate, a dedicated SystemInfo volume
+projects `inbound.json`. The file has public verification data for the current
+actor activation. Set `profile` to `inbound-identity-v1` and list the allowed
+caller SPIFFE IDs in `allowedCallerSpiffeIds`. See
+[Actor inbound identity](../guides/actor-inbound-identity.md).
+
 #### actorMetadata
 The actorMetadata data source projects the actor's identity fields to files, one per item, analogous to the [Kubernetes downwardAPI volume](https://kubernetes.io/docs/concepts/storage/volumes/#downwardapi). Each item selects a `field` — `ACTOR_METADATA_FIELD_NAME` (unique within an atespace), `ACTOR_METADATA_FIELD_ATESPACE` (together with the name, the actor's full identity), or `ACTOR_METADATA_FIELD_UID` (server-generated, distinguishes incarnations of the same name) — and the `path` the value is written to, raw with no trailing newline. `path` is a clean relative path from the root of the volume (no leading `/`, no `.` or `..` segments, at most 16 segments) and must not repeat another path projected into the same volume.
 
@@ -881,7 +889,20 @@ Query the physical resource pool.
 
 ate-api-server mints credentials that identify an actor to services outside Substrate. They name the logical actor, so they stay the same as the actor moves between workers. This is distinct from the `actorMetadata` data source described under [SystemInfo Volumes](#systeminfo-volumes), which only tells an actor its own identity fields (name, atespace, uid).
 
-Both RPCs are on `substrate.ateapi.v1.Control`. Only the egress gateway may call them; see [authorization.md](../guides/authorization.md). It calls `MintActorJwt` when an egress policy injects an actor JWT or exchanges one for an access token, and `MintActorCertificate` when the selected HTTPS rule requests a Substrate-issued client certificate.
+Only the egress gateway can call `Control.MintActorJwt` and `Control.MintActorCertificate`. It calls `MintActorJwt` when a policy injects an actor JWT or exchanges it for an access token. It calls `MintActorCertificate` when an HTTPS rule requests a Substrate-issued client certificate. See [Authorization](../guides/authorization.md).
+
+### `MintActorInboundJwt`
+
+Call `Control.MintActorInboundJwt` with `actor` and `actor_uid`. It returns
+`inbound_jwt` and `expire_time`. The caller must opt in to the preview, use mTLS,
+have viewer access in the actor's atespace, and appear on the template's caller
+list. The token expires after 300 seconds and names the current activation.
+
+### `GetActorInboundIdentity`
+
+The host atelet calls `WorkerService.GetActorInboundIdentity` with `actor`,
+`actor_uid`, and `activation_id`. It returns the public verification `document`
+for that activation. Atelet uses this RPC at Run, Restore, and each refresh.
 
 ### `MintActorJwt`
 

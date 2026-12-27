@@ -205,6 +205,7 @@ viewer, and a global role holds the same role in every atespace. So
 | `GetActorEgressPolicy` | `can_get_egress_policy`, the actor | Viewer of its atespace; `atenet-egress`; `atelet` |
 | `CreateActorEgressPolicy`, `UpdateActorEgressPolicy`, `DeleteActorEgressPolicy` | `can_create_egress_policy` / `can_update_egress_policy` / `can_delete_egress_policy`, the actor | Editor of its atespace |
 | `MintActorJwt`, `MintActorCertificate` | `can_mint_actor_jwt` / `can_mint_actor_certificate`, the actor | `atenet-egress` only |
+| `MintActorInboundJwt` | `can_mint_actor_inbound_jwt`, the actor | Atespace viewer with an mTLS SPIFFE ID on the template's caller list |
 
 ### Tags
 

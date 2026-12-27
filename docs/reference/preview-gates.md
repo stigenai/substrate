@@ -50,6 +50,7 @@ Enables the inbound identity source for actor SystemInfo volumes.
 
 - Enable: `--preview=ActorInboundIdentity` on the server and client opt-in (`kubectl ate --preview` or `Ate-Preview-Allowed: true`).
 - Version: introduced in v1.1 (off by default).
+- Docs: [Actor inbound identity](../guides/actor-inbound-identity.md)
 
 ### `EgressClientCertificates`
 

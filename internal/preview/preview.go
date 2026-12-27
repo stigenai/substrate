@@ -103,6 +103,9 @@ var realGates = map[Gate]GateInfo{
 		IntroducedIn: "v1.1",
 		ClientOptIn:  true,
 		Description:  "Enables the inbound identity source for actor SystemInfo volumes.",
+		Docs: []DocLink{
+			{Title: "Actor inbound identity", Path: "../guides/actor-inbound-identity.md"},
+		},
 	},
 	GateActorIPv6: {
 		IntroducedIn: "v1.1",

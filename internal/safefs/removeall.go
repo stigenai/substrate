@@ -32,8 +32,8 @@ import (
 const maxRemoveDepth = 64
 
 // RemoveAll removes name in dir and everything below it. It is for trees that
-// a less trusted process can write. name is one path element. A missing entry
-// is not an error.
+// a less trusted process can write. name is one path element, and "." is an
+// error. dir refuses "..". A missing entry is not an error.
 //
 // RemoveAll follows no symlink. It makes each directory owner-writable before
 // it removes the contents. It holds about 130 descriptors at most, for a tree
@@ -42,7 +42,7 @@ const maxRemoveDepth = 64
 // removed, RemoveAll tries the others and returns the first error. A moved
 // directory can then stay in the start directory until the next call.
 func RemoveAll(dir *os.Root, name string) error {
-	if name == "." || name == ".." || strings.ContainsRune(name, os.PathSeparator) {
+	if name == "." || strings.ContainsRune(name, os.PathSeparator) {
 		return &fs.PathError{Op: "RemoveAll", Path: name, Err: unix.EINVAL}
 	}
 	parent, err := dir.Open(".")

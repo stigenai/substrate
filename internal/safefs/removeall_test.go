@@ -275,6 +275,11 @@ func TestRemoveAllUnwritableDirs(t *testing.T) {
 func TestRemoveContinuesAfterError(t *testing.T) {
 	path := t.TempDir()
 	makeChain(t, path, maxRemoveDepth+1, "d", 3, nil)
+	// Entries made after the failing one, so that a read in creation order
+	// removes them after the error.
+	for i := range 3 {
+		mustWrite(t, filepath.Join(path, "tree", "g"+strconv.Itoa(i)))
+	}
 	root := openRoot(t, path)
 	parent, err := root.Open(".")
 	if err != nil {
@@ -310,11 +315,6 @@ func TestOpenDirRefusesReplacedEntry(t *testing.T) {
 		}},
 		{"symlink to a sibling", func(_ *testing.T, path, _ string) error {
 			return os.Symlink("sibling", path)
-		}},
-		// Only a kernel that follows this symlink, as gVisor does, reaches
-		// the second inode comparison.
-		{"symlink to the directory that Lstat saw", func(_ *testing.T, path, _ string) error {
-			return os.Symlink("old", path)
 		}},
 		{"another directory", func(_ *testing.T, path, _ string) error {
 			return os.Mkdir(path, 0o755)
@@ -359,5 +359,38 @@ func TestOpenDirRefusesReplacedEntry(t *testing.T) {
 				t.Fatalf("openDir() = %v, want no error", err)
 			}
 		})
+	}
+}
+
+// Some kernels open the target of a symlink, so the open file can be the
+// directory that Lstat saw while the name is a symlink to it.
+func TestCheckedRootRefusesSymlinkToSeenDir(t *testing.T) {
+	path := t.TempDir()
+	if err := os.Mkdir(filepath.Join(path, "d"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	root := openRoot(t, path)
+	info, err := root.Lstat("d")
+	if err != nil {
+		t.Fatal(err)
+	}
+	f, err := root.Open("d")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	if err := os.Rename(filepath.Join(path, "d"), filepath.Join(path, "old")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("old", filepath.Join(path, "d")); err != nil {
+		t.Fatal(err)
+	}
+	child, err := checkedRoot(root, "d", f, info)
+	if child != nil {
+		child.Close()
+		t.Fatal("checkedRoot() returned a directory")
+	}
+	if err != nil {
+		t.Fatalf("checkedRoot() = %v, want no error", err)
 	}
 }

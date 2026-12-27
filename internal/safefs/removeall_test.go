@@ -409,6 +409,13 @@ func TestCheckedRootRefusesSymlinkToSeenDir(t *testing.T) {
 	}
 }
 
+// An entry can go away between the Lstat and the removal.
+func TestRemoveEntryIgnoresMissing(t *testing.T) {
+	if err := removeEntry(openRoot(t, t.TempDir()), "gone"); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestRemoveContentsReturnsReadError(t *testing.T) {
 	root := openRoot(t, t.TempDir())
 	f, err := root.Open(".")

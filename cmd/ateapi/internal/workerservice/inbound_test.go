@@ -19,6 +19,7 @@ import (
 	"encoding/json"
 	"errors"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -180,6 +181,9 @@ func TestGetActorInboundIdentityRefused(t *testing.T) {
 			c.store.template.Volumes[0].SystemInfo.DataSources[0].InboundIdentity.Profile = "unknown"
 		}, codes.FailedPrecondition},
 		{"key pool fault", func(_ *testing.T, c *inboundDocumentCase) { c.pool = &localjwtauthority.ConcretePool{} }, codes.Unavailable},
+		{"document exceeds limit", func(_ *testing.T, c *inboundDocumentCase) {
+			c.pool.(*localjwtauthority.ConcretePool).Authorities[0].ID = strings.Repeat("k", inboundidentity.MaxDocumentSize)
+		}, codes.Unavailable},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			c := newInboundDocumentCase(t)

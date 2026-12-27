@@ -45,3 +45,13 @@ func TestParseDocument(t *testing.T) {
 		})
 	}
 }
+
+func TestReadDocumentLimitsRead(t *testing.T) {
+	raw := strings.NewReader(strings.Repeat(" ", 2*MaxDocumentSize))
+	if _, err := ReadDocument(raw); err == nil {
+		t.Fatal("ReadDocument accepted an oversized input")
+	}
+	if want := MaxDocumentSize - 1; raw.Len() != want {
+		t.Errorf("unread bytes = %d, want %d", raw.Len(), want)
+	}
+}

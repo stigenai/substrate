@@ -17,7 +17,6 @@ package inboundidentity
 import (
 	"context"
 	"errors"
-	"io"
 	"os"
 	"slices"
 	"time"
@@ -50,12 +49,8 @@ func Verify(ctx context.Context, documentPath, token string, now time.Time) (*Ca
 		return nil, errors.New("cannot open inbound identity document")
 	}
 	defer file.Close()
-	raw, err := io.ReadAll(io.LimitReader(file, document.MaxDocumentSize+1))
-	if err != nil {
-		return nil, errors.New("cannot read inbound identity document")
-	}
 	// ponytail: Parse the document on each request. Cache by file identity if profiles show a cost.
-	doc, err := document.ParseDocument(raw)
+	doc, err := document.ReadDocument(file)
 	if err != nil {
 		return nil, err
 	}

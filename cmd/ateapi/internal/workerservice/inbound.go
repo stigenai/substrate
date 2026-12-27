@@ -115,5 +115,8 @@ func (s *Server) GetActorInboundIdentity(ctx context.Context, req *ateapi.GetAct
 	if err != nil {
 		return refuse(apierror.Internal("while encoding inbound identity document: %w", err))
 	}
+	if len(document) > inboundidentity.MaxDocumentSize {
+		return refuse(apierror.Unavailable("inbound identity document exceeds size limit"))
+	}
 	return &ateapi.GetActorInboundIdentityResponse{Document: document}, nil
 }

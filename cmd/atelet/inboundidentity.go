@@ -182,13 +182,14 @@ func (r *systemInfoVolumeRefresher) loadInbound(ctx context.Context, actorsDir s
 			return fmt.Errorf("while listing inbound identity documents: %w", err)
 		}
 		for _, path := range paths {
-			raw, err := os.ReadFile(path)
+			file, err := os.Open(path)
 			if err != nil {
 				slog.WarnContext(ctx, "Failed to read inbound identity", slog.String("path", path), slog.Any("err", err))
 				continue
 			}
 			// A trust bundle or actor metadata projection can use this path too.
-			doc, err := inboundidentity.ParseDocument(raw)
+			doc, err := inboundidentity.ReadDocument(file)
+			file.Close()
 			if err != nil || doc.ActorUID != actor.uid {
 				continue
 			}

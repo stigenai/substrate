@@ -793,7 +793,7 @@ message TrustBundleDataSource {
 // SystemInfoDataSource selects exactly one projection to place in the
 // volume.
 message SystemInfoDataSource {
-  // Exactly one of actor_metadata / trust_bundle / supervisor_bootstrap must be set.
+  // Exactly one source must be set.
   //
   // +k8s:optional
   // +k8s:unionMember
@@ -806,6 +806,15 @@ message SystemInfoDataSource {
   // +k8s:optional
   // +k8s:unionMember
   SupervisorBootstrapDataSource supervisor_bootstrap = 3;
+
+  // +k8s:optional
+  // +k8s:unionMember
+  InboundIdentityDataSource inbound_identity = 4;
+}
+
+message InboundIdentityDataSource {
+  string profile = 1;
+  string activation_id = 2;
 }
 
 // Non-secret server-retained activation identity; atelet fetches its token.

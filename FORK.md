@@ -399,7 +399,9 @@ Upstream v1.1.0 took numbers that the fork used on v1.0.1. The fork now uses:
 |---|---|---|
 | `HttpsRule.path_prefixes`, `HttpsRule.paths` | 5, 6 | 4 is `tls_effects` |
 | `ActorStatus.supervisor_activation`, `supervisor_stop`, `supervisor_stop_node` | 9, 10, 11 | 8 is `external_volumes` |
+| `ActorStatus.inbound_activation` | 12 | Unused |
 | `SystemInfoDataSource.inbound_identity` | 4 | Unused |
+| `ateletpb.SystemInfoDataSource.inbound_identity` | 4 | Unused |
 | `atepg` migration `supervisor_termination` | 000005 | 000002 is `csi_drivers` |
 
 Before a new fork release, pick the next free numbers above upstream.

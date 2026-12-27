@@ -563,7 +563,7 @@ func maybeDropStagedMemoryImage(ctx context.Context, restoreDir, memMode string,
 // actor's VMM and virtiofsd and drained the upper dir's untar first.
 func (s *AteWorkerService) cleanupFailedRestoreRootfs(ctx context.Context, actorUID string, actorDirs *ateworkerpb.ActorDirs) {
 	s.cleanupSandboxState(ctx, actorUID)
-	if err := os.RemoveAll(rootfsUpperDir(actorDirs)); err != nil {
+	if err := imagecache.RemoveAllWritable(rootfsUpperDir(actorDirs)); err != nil {
 		slog.WarnContext(ctx, "Failed to remove rootfs upper dir after Restore failure", slog.String("actorUID", actorUID), slog.Any("err", err))
 	}
 	if err := imagecache.UnmountBundlesUnder(actorDirs.GetOciBundleDir()); err != nil {

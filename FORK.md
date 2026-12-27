@@ -406,6 +406,16 @@ new files have no entry: `aws`, `static-worker` and `layerfs-e2e`.
   activation, two RPCs, and an atelet refresh.
 - **Remove when:** upstream adds an equivalent source.
 
+### microvm-rootfs
+
+- **Status:** `candidate`
+- **Upstream files:** `cmd/ateworker-microvm/{rootfsupper,checkpoint,restore}.go` and
+  `rootfsupper_test.go`.
+- **Reason:** an actor writes the rootfs upper dir. `os.RemoveAll` holds one
+  descriptor for each level, so a deep tree stops the removal with EMFILE.
+  `imagecache.RemoveAllWritable` holds a limited number of descriptors.
+- **Remove when:** upstream merges it.
+
 ### egress-dns-recovery
 
 - **Status:** `candidate`
@@ -419,6 +429,13 @@ new files have no entry: `aws`, `static-worker` and `layerfs-e2e`.
   or a node drain. The gateway runs two pods with a PodDisruptionBudget. A pod
   that cannot resolve names stayed ready. ext-proc is now not ready while the
   Envoy DNS probe cluster keeps failing.
+- **Remove when:** upstream merges it.
+
+### microvm-sandbox-cleanup
+
+- **Status:** `candidate`
+- **Upstream files:** `cmd/ateworker-microvm/internal/kata/cleanup_linux{,_test}.go`
+- **Reason:** Deep sandbox trees can exhaust file descriptors and prevent cleanup.
 - **Remove when:** upstream merges it.
 
 ## Proto fields and migrations

@@ -94,7 +94,7 @@ func TestRequestParking(t *testing.T) {
 		defer func() { <-freed }()
 	}
 
-	t.Run("ParkThenServed", func(t *testing.T) {
+	parked := t.Run("ParkThenServed", func(t *testing.T) {
 		// Occupy the only worker with actor A.
 		resumeActor(ctx, t, clients, actorA)
 		waitForActorState(ctx, t, clients, actorA, ateapi.ActorState_ACTOR_STATE_RUNNING)
@@ -177,6 +177,10 @@ func TestRequestParking(t *testing.T) {
 		// The slot must be released once served.
 		waitForParkedCount(ctx, t, parking, func(active int) bool { return active == 0 })
 	})
+	// BudgetExhaustion needs the actor states that ParkThenServed leaves.
+	if !parked {
+		return
+	}
 
 	t.Run("BudgetExhaustion", func(t *testing.T) {
 		// State from the previous subtest: actor B runs on the only worker and
@@ -254,7 +258,7 @@ func createActor(ctx context.Context, t *testing.T, clients *e2e.Clients, at *at
 
 func resumeActor(ctx context.Context, t *testing.T, clients *e2e.Clients, name string) {
 	t.Helper()
-	if _, err := clients.SubstrateAPI.ResumeActor(ctx, &ateapi.ResumeActorRequest{
+	if _, err := e2e.ResumeActorAwaitCapacity(t, ctx, clients, &ateapi.ResumeActorRequest{
 		Actor: &ateapi.ObjectRef{Atespace: parkingAtespace, Name: name},
 	}); err != nil {
 		t.Fatalf("failed to resume actor %q: %v", name, err)

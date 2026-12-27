@@ -18,6 +18,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -116,11 +117,12 @@ func TestRemoveAllDeepTree(t *testing.T) {
 		name   string
 		levels int
 		entry  string
-		files  int
+		// wide lists the levels that hold more than one batch of files.
+		wide []int
 	}{
 		{name: "1500 levels", levels: 1500, entry: "d"},
 		{name: "path longer than 4096 bytes", levels: 1500, entry: strings.Repeat("d", 200)},
-		{name: "more than one batch of siblings", levels: 200, entry: "d", files: 2 * walkBatch},
+		{name: "more than one batch of siblings", levels: maxRemoveDepth + 2, entry: "d", wide: []int{1, maxRemoveDepth}},
 		{name: "one level above the depth limit", levels: maxRemoveDepth - 1, entry: "d"},
 		{name: "at the depth limit", levels: maxRemoveDepth, entry: "d"},
 		{name: "one level below the depth limit", levels: maxRemoveDepth + 1, entry: "d"},
@@ -128,7 +130,16 @@ func TestRemoveAllDeepTree(t *testing.T) {
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			path := t.TempDir()
-			makeChain(t, path, tc.levels, tc.entry, tc.files, nil)
+			makeChain(t, path, tc.levels, tc.entry, 0, func(level int, dir *os.Root) {
+				if !slices.Contains(tc.wide, level) {
+					return
+				}
+				for i := range 2 * walkBatch {
+					if err := dir.WriteFile("f"+strconv.Itoa(i), nil, 0o600); err != nil {
+						t.Fatal(err)
+					}
+				}
+			})
 			root := openRoot(t, path)
 			lowerFileLimit(t, 256)
 			before := openFiles(t)

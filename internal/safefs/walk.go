@@ -132,42 +132,15 @@ func (w *walker) walk(dir *os.Root, parent *os.File, name, path string, depth in
 		// The path has at least two bytes per level, so it has 64 bytes.
 		return w.record(path, fmt.Errorf("%s: directory is %d levels below the start", path[:64], maxWalkDepth))
 	}
-	// fn or the actor can replace name here, so open it without a symlink
-	// or a blocking open, and compare the inode with the one that Lstat saw.
-	fd, err := unix.Openat(int(parent.Fd()), name, unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
-	if err != nil {
-		switch err {
-		case unix.ENOENT, unix.ENOTDIR, unix.ELOOP:
-			return nil
-		}
-		return w.record(path, &fs.PathError{Op: "openat", Path: path, Err: err})
-	}
-	f := os.NewFile(uintptr(fd), path)
-	defer f.Close()
-	st, err := f.Stat()
-	if err != nil {
-		return w.record(path, err)
-	}
-	// Some kernels, gVisor among them, follow a symlink to a directory
-	// despite O_NOFOLLOW with O_DIRECTORY. Lstat tells a symlink to the
-	// directory from the directory.
-	cur, err := dir.Lstat(name)
-	if err != nil {
-		if errors.Is(err, fs.ErrNotExist) {
-			return nil
-		}
-		return w.record(path, err)
-	}
-	if !os.SameFile(info, st) || !os.SameFile(st, cur) {
-		return nil
-	}
-	child, err := childRoot(dir, name, f, st)
+	// fn or the actor can replace name here.
+	child, f, err := openDir(dir, parent, name, path, info)
 	if err != nil {
 		return w.record(path, err)
 	}
 	if child == nil {
 		return nil
 	}
+	defer f.Close()
 	defer child.Close()
 	for {
 		names, err := f.Readdirnames(walkBatch)
@@ -187,4 +160,50 @@ func (w *walker) walk(dir *os.Root, parent *os.File, name, path string, depth in
 			return w.record(path, err)
 		}
 	}
+}
+
+// openDir opens the directory name in dir as a root and as a file. parent is
+// dir opened as a file. path is the path for errors. info is the Lstat result
+// for name. It opens name without a symlink or a blocking open, and compares
+// the inode with the one that Lstat saw. It returns no directory and no error
+// if the entry is gone or replaced. The caller closes both results.
+func openDir(dir *os.Root, parent *os.File, name, path string, info fs.FileInfo) (*os.Root, *os.File, error) {
+	fd, err := unix.Openat(int(parent.Fd()), name, unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
+	if err != nil {
+		switch err {
+		case unix.ENOENT, unix.ENOTDIR, unix.ELOOP:
+			return nil, nil, nil
+		}
+		return nil, nil, &fs.PathError{Op: "openat", Path: path, Err: err}
+	}
+	f := os.NewFile(uintptr(fd), path)
+	child, err := checkedRoot(dir, name, f, info)
+	if child == nil {
+		f.Close()
+		return nil, nil, err
+	}
+	return child, f, nil
+}
+
+// checkedRoot returns a root for f if f and name in dir are still the
+// directory in info.
+func checkedRoot(dir *os.Root, name string, f *os.File, info fs.FileInfo) (*os.Root, error) {
+	st, err := f.Stat()
+	if err != nil {
+		return nil, err
+	}
+	// Some kernels, gVisor among them, follow a symlink to a directory
+	// despite O_NOFOLLOW with O_DIRECTORY. Lstat tells a symlink to the
+	// directory from the directory.
+	cur, err := dir.Lstat(name)
+	if err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil, nil
+		}
+		return nil, err
+	}
+	if !os.SameFile(info, st) || !os.SameFile(st, cur) {
+		return nil, nil
+	}
+	return childRoot(dir, name, f, st)
 }

@@ -193,6 +193,36 @@ only the requested target port across tunnel re-entry. Security-sensitive
 attributes, such as actor identity, must come from dataplane-authenticated
 state rather than a client header.
 
+## egress DNS readiness
+
+The Envoy egress gateway has a probe cluster, `egress_dns_probe`. Envoy
+resolves `kubernetes.default.svc` for it about every 5 seconds. ext-proc reads
+`update_success` and `update_failure` of that cluster on each `/readyz`
+request.
+
+| Event | `/readyz` |
+|---|---|
+| Three reads with new failures and no new success, over 10 seconds or more | 503 |
+| A read with a new success | 200 |
+| A read of the stats fails | does not change |
+
+`/healthz` does not change, so a DNS outage does not restart a pod. A DNS
+outage that all pods see removes all of them from the Service. Actor names,
+DNS cache misses and TCP errors do not change the result. An Envoy config
+without the cluster stays ready, and ext-proc logs one warning. The check is
+off with `--atenet-dataplane=agentgateway`.
+
+Limits of the check:
+
+- A DNS outage that all pods see also stops egress that needs no DNS, such as
+  egress to an IP address.
+- A new pod is Ready before it can fail three reads. A rollout does not stop
+  because the new pods cannot resolve names.
+
+The gateway has a PodDisruptionBudget, `atenet-egress`. To roll back to a
+release with one replica, delete it. If you do not, a node drain cannot evict
+the gateway pod.
+
 ## modes
 
 One binary serves both directions, one per instance. `--mode` (required)

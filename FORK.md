@@ -335,8 +335,10 @@ new files have no entry: `aws`, `static-worker` and `layerfs-e2e`.
   entries at once. An actor in a microVM can write the host rootfs upper. It
   can swap a directory for a symlink during the walk, so atelet (root) changes
   a mode outside the bundle. `safefs.Walk` opens each directory relative to its
-  parent and reads 64 names at a time. `cmd/atelet/diskusage.go` is a fork
-  file (`atelet-disk-usage`) that uses it too.
+  parent and reads 64 names at a time. It does not open a directory that is 256
+  levels below the start, so a deep tree cannot make atelet hold thousands of
+  descriptors. `cmd/atelet/diskusage.go` is a fork file (`atelet-disk-usage`)
+  that uses it too.
 - **Remove when:** upstream merges it.
 
 ### x-net-bump
@@ -390,6 +392,21 @@ new files have no entry: `aws`, `static-worker` and `layerfs-e2e`.
 - **Reason:** specialist actors need a SystemInfo source for public data that
   lets them verify inbound caller credentials.
 - **Remove when:** upstream adds an equivalent source.
+
+### egress-dns-recovery
+
+- **Status:** `candidate`
+- **Upstream files:** `manifests/ate-install/atenet-egress.yaml`,
+  `cmd/atenet/internal/router/{router.go,README.md}`,
+  `cmd/ate-setup/internal/steps/{deploy,overlay}_test.go`,
+  `hack/verify-egress-demo.sh`, `demos/egress/{README.md,test-egress.sh}`,
+  `docs/dev/mitm-egress-test-runbook.md` and
+  `docs/guides/egress-credential-injection.md`.
+- **Reason:** one egress gateway pod stops all actor egress during a rollout
+  or a node drain. The gateway runs two pods with a PodDisruptionBudget. A pod
+  that cannot resolve names stayed ready. ext-proc is now not ready while the
+  Envoy DNS probe cluster keeps failing.
+- **Remove when:** upstream merges it.
 
 ## Proto fields and migrations
 

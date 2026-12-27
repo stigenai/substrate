@@ -18,7 +18,25 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
+
+	"golang.org/x/sys/unix"
 )
+
+// chmodOwner sets mode 0700 on name in parent, if name is still the directory
+// in info. O_PATH opens a directory of any mode, and /proc/self/fd changes
+// only the inode that the check saw. It is best effort: the caller's next
+// operation reports the failure.
+func chmodOwner(parent *os.File, name string, info fs.FileInfo) {
+	fd, err := unix.Openat(int(parent.Fd()), name, unix.O_PATH|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
+	if err != nil {
+		return
+	}
+	f := os.NewFile(uintptr(fd), name)
+	defer f.Close()
+	if st, err := f.Stat(); err == nil && os.SameFile(info, st) {
+		_ = os.Chmod(fmt.Sprintf("/proc/self/fd/%d", fd), 0o700)
+	}
+}
 
 // childRoot returns a root for the directory that f names.
 //

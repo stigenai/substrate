@@ -387,10 +387,23 @@ new files have no entry: `aws`, `static-worker` and `layerfs-e2e`.
 ### actor-inbound-identity
 
 - **Status:** `candidate`
-- **Upstream files:** `api/ateapi/v1/ateapi.proto`, `internal/preview/preview.go`,
-  and `cmd/ateapi/internal/apivalidation`.
-- **Reason:** specialist actors need a SystemInfo source for public data that
-  lets them verify inbound caller credentials.
+- **Upstream files:** `api/ateapi/v1/ateapi{.proto,.pb.go,_grpc.pb.go}`,
+  `cmd/ate-idp-server/internal/server/server{,_test}.go`,
+  `cmd/ateapi/internal/{apivalidation,authz,controlapi,functionaltest,workerservice}/`,
+  `cmd/atelet/{inboundidentity.go,inboundidentity_test.go,main.go,supervisorbootstrap_test.go,systeminfovolume.go}`,
+  `cmd/atelet/internal/apivalidation/zz_generated.validation.go`,
+  `internal/{actoridjwt,inboundidentity,oidcjwt}/`,
+  `internal/e2e/{clients.go,fixture.go,probe.go,suites/identity/identity_test.go}`,
+  `internal/objectstoreplugin/actorauthz/actorauthz_test.go`,
+  `internal/preview/preview.go`, `internal/proto/ateletpb/atelet{.proto,.pb.go}`,
+  `internal/protoredact/protoredact_test.go`, `pkg/inboundidentity/`,
+  `pkg/objectstore/actorauthz/actorauthz_test.go`, `pkg/oidcjwt/oidcjwt_test.go`,
+  `tools/apitool/internal/model/model_test.go`, `README.md`,
+  `docs/guides/{actor-inbound-identity,actor-jwt-key-rotation,actor-jwts,authorization}.md`,
+  `docs/reference/{api-guide,preview-gates}.md`, and `docs/security/identity.md`.
+- **Reason:** specialist actors must authenticate inbound callers without a
+  provisioned secret. The fork adds a public SystemInfo document, a recorded
+  activation, two RPCs, and an atelet refresh.
 - **Remove when:** upstream adds an equivalent source.
 
 ### egress-dns-recovery

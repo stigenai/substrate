@@ -48,10 +48,39 @@ import (
 // next sweep (the stagers tolerate a leftover dir — they unmount stale binds
 // and reuse mountpoints).
 func CleanupSandboxState(ctx context.Context, id string) {
-	dirs := []string{
+	removeSandboxDirs(ctx, []string{
 		filepath.Join("/run/kata-containers/shared/sandboxes", id),
 		filepath.Join(vcVMDir, id),
+	})
+	// Kill orphaned per-sandbox processes (cloud-hypervisor / virtiofsd) left by
+	// a prior killed attempt: a canceled Create leaves the CH it spawned running
+	// (reparented to the init) holding guest RAM and stale sockets. Matched strictly by
+	// the sandbox id (an actor UUID) appearing in the cmdline, so nothing
+	// unrelated can match.
+	entries, err := os.ReadDir("/proc")
+	if err != nil {
+		return
 	}
+	for _, e := range entries {
+		pid, perr := strconv.Atoi(e.Name())
+		if perr != nil || pid == os.Getpid() {
+			continue
+		}
+		cmdline, rerr := os.ReadFile(filepath.Join("/proc", e.Name(), "cmdline"))
+		if rerr != nil {
+			continue
+		}
+		exe, _ := os.Readlink(filepath.Join("/proc", e.Name(), "exe"))
+		if isSandboxProcess(id, string(cmdline), exe) {
+			if err := unix.Kill(pid, unix.SIGKILL); err != nil {
+				slog.WarnContext(ctx, "Failed to kill orphaned sandbox process",
+					slog.Int("pid", pid), slog.String("exe", exe), slog.Any("err", err))
+			}
+		}
+	}
+}
+
+func removeSandboxDirs(ctx context.Context, dirs []string) {
 	removable := make(map[string]bool, len(dirs))
 	if b, err := os.ReadFile("/proc/self/mountinfo"); err != nil {
 		// Without the mount table there is no telling what is still mounted
@@ -96,32 +125,6 @@ func CleanupSandboxState(ctx context.Context, id string) {
 		if err := os.RemoveAll(d); err != nil {
 			slog.WarnContext(ctx, "Failed to remove leftover sandbox dir",
 				slog.String("dir", d), slog.Any("err", err))
-		}
-	}
-	// Kill orphaned per-sandbox processes (cloud-hypervisor / virtiofsd) left by
-	// a prior killed attempt: a canceled Create leaves the CH it spawned running
-	// (reparented to the init) holding guest RAM and stale sockets. Matched strictly by
-	// the sandbox id (an actor UUID) appearing in the cmdline, so nothing
-	// unrelated can match.
-	entries, err := os.ReadDir("/proc")
-	if err != nil {
-		return
-	}
-	for _, e := range entries {
-		pid, perr := strconv.Atoi(e.Name())
-		if perr != nil || pid == os.Getpid() {
-			continue
-		}
-		cmdline, rerr := os.ReadFile(filepath.Join("/proc", e.Name(), "cmdline"))
-		if rerr != nil {
-			continue
-		}
-		exe, _ := os.Readlink(filepath.Join("/proc", e.Name(), "exe"))
-		if isSandboxProcess(id, string(cmdline), exe) {
-			if err := unix.Kill(pid, unix.SIGKILL); err != nil {
-				slog.WarnContext(ctx, "Failed to kill orphaned sandbox process",
-					slog.Int("pid", pid), slog.String("exe", exe), slog.Any("err", err))
-			}
 		}
 	}
 }

@@ -27,6 +27,7 @@ import (
 
 	"golang.org/x/sys/unix"
 
+	"go.ate.dev/substrate/internal/imagecache"
 	"go.ate.dev/substrate/internal/nodepath"
 )
 
@@ -42,7 +43,7 @@ import (
 //
 // Removal is gated on the unmounting: the shared tree holds bind mounts whose
 // SOURCES belong to someone else (the durable-dir and CSI volume dirs are
-// atelet's — see BindIntoShare), and a RemoveAll that walks into a live bind
+// atelet's — see BindIntoShare), and removal through a live bind
 // deletes the actor's data through it. So a dir is removed only once every
 // mount beneath it is known detached; otherwise it is left in place for the
 // next sweep (the stagers tolerate a leftover dir — they unmount stale binds
@@ -122,7 +123,7 @@ func removeSandboxDirs(ctx context.Context, dirs []string) {
 				slog.String("dir", d))
 			continue
 		}
-		if err := os.RemoveAll(d); err != nil {
+		if err := imagecache.RemoveAllWritable(d); err != nil {
 			slog.WarnContext(ctx, "Failed to remove leftover sandbox dir",
 				slog.String("dir", d), slog.Any("err", err))
 		}

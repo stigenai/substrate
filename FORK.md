@@ -399,6 +399,13 @@ new files have no entry: `aws`, `static-worker` and `layerfs-e2e`.
   Envoy DNS probe cluster keeps failing.
 - **Remove when:** upstream merges it.
 
+### microvm-sandbox-cleanup
+
+- **Status:** `candidate`
+- **Upstream files:** `cmd/ateworker-microvm/internal/kata/cleanup_linux{,_test}.go`
+- **Reason:** Deep sandbox trees can exhaust file descriptors and prevent cleanup.
+- **Remove when:** upstream merges it.
+
 ## Proto fields and migrations
 
 Upstream v1.1.0 took numbers that the fork used on v1.0.1. The fork now uses:

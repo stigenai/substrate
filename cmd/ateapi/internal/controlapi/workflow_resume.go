@@ -475,8 +475,13 @@ func (w *ActorWorkflow) assignWorkerAttempt(ctx context.Context, actorRef resour
 	if err != nil {
 		return nil, nil, apierror.FailedPrecondition("ActorTemplate is not a valid protected supervisor: %v", err)
 	}
+	inbound, err := inboundidentity.Describe(actorTemplate)
+	if err != nil {
+		return nil, nil, apierror.FailedPrecondition("ActorTemplate has invalid inbound identity: %v", err)
+	}
 	if supervisorbootstrap.IsGoldenActor(actorTemplate, actor) {
 		activation = nil
+		inbound = nil
 	}
 	start := time.Now()
 	outcome := ateattr.SchedulerOutcomeError
@@ -571,6 +576,13 @@ func (w *ActorWorkflow) assignWorkerAttempt(ctx context.Context, actorRef resour
 			toUpdate.Status.SupervisorActivation = proto.CloneOf(activation)
 			toUpdate.Status.SupervisorActivation.ActivationId = uuid.NewString()
 			toUpdate.Status.SupervisorActivation.WorkerUid = bound.GetWorkerPodUid()
+		}
+		toUpdate.Status.InboundActivation = nil
+		if inbound != nil {
+			toUpdate.Status.InboundActivation = &ateapi.InboundActivation{
+				ActivationId: uuid.NewString(),
+				TemplateUid:  actorTemplate.GetMetadata().GetUid(),
+			}
 		}
 		return nil
 	})
@@ -817,6 +829,19 @@ func (w *ActorWorkflow) ensureAteletRestored(ctx context.Context, actorRef resou
 	// A re-entered resume skips assignWorkerAttempt, which checks this too.
 	if err := checkSnapshotUpload(actorRef, actor); err != nil {
 		return tele, 0, "", err
+	}
+
+	// A re-entered resume keeps its activation, so a retry cannot repair one
+	// that is absent or that belongs to a replaced template.
+	inbound, err := inboundidentity.Describe(actorTemplate)
+	if err != nil {
+		return tele, 0, "", apierror.FailedPrecondition("ActorTemplate has invalid inbound identity: %v", err)
+	}
+	if inbound != nil && !supervisorbootstrap.IsGoldenActor(actorTemplate, actor) {
+		activation := actor.GetStatus().GetInboundActivation()
+		if activation.GetActivationId() == "" || activation.GetTemplateUid() != actorTemplate.GetMetadata().GetUid() {
+			return tele, 0, "", crashActorAndFail(ctx, w.store, actorRef, ateattr.OperationResume, crashMessageInboundActivationStale)
+		}
 	}
 
 	assignment := actor.GetStatus().GetWorkerAssignment()

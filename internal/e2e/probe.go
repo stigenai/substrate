@@ -83,15 +83,18 @@ const InboundIdentityMountPath = "/run/ate-inbound-identity"
 func WithInboundIdentity(callers ...string) ProbeOption {
 	return func(c *probeConfig) {
 		c.fixtureOpts = append(c.fixtureOpts, WithTemplateMutation(func(tmpl *ateapi.ActorTemplate) {
-			const name = "inbound-identity"
+			const name, dataVolume = "inbound-identity", "data"
 			tmpl.Volumes = append(tmpl.Volumes, &ateapi.Volume{
 				Name: name,
 				SystemInfo: &ateapi.SystemInfoVolumeSource{DataSources: []*ateapi.SystemInfoDataSource{{
 					InboundIdentity: &ateapi.InboundIdentityDataSource{Profile: inboundidentity.Profile, AllowedCallerSpiffeIds: callers},
 				}}},
-			})
+			}, &ateapi.Volume{Name: dataVolume, DurableDir: &ateapi.DurableDirVolumeSource{}})
 			container := tmpl.Containers[0]
-			container.VolumeMounts = append(container.VolumeMounts, &ateapi.VolumeMount{Name: name, MountPath: InboundIdentityMountPath})
+			container.VolumeMounts = append(container.VolumeMounts,
+				&ateapi.VolumeMount{Name: name, MountPath: InboundIdentityMountPath},
+				&ateapi.VolumeMount{Name: dataVolume, MountPath: "/data"},
+			)
 			if tmpl.SnapshotConfig == nil {
 				tmpl.SnapshotConfig = &ateapi.SnapshotConfig{}
 			}

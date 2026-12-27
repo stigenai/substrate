@@ -15,11 +15,12 @@ Enable the `ActorInboundIdentity` preview gate. For template creation and token
 minting, send the `Ate-Preview-Allowed: true` request header.
 
 Add a dedicated volume to the ActorTemplate. Mount it in each container that
-checks inbound tokens. Use `VOLUMES` or `ROOTFS` snapshot fidelity.
+checks inbound tokens. Use `ROOTFS` snapshot fidelity, or use `VOLUMES` with a
+durable directory volume.
 
 ```yaml
 snapshotConfig:
-  preferredFidelity: SNAPSHOT_FIDELITY_VOLUMES
+  preferredFidelity: SNAPSHOT_FIDELITY_ROOTFS
 volumes:
 - name: inbound-identity
   systemInfo:

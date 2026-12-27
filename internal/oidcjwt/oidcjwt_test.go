@@ -725,6 +725,11 @@ func TestVerifySubstrateClaims(t *testing.T) {
 			c["inbound-caller.ate.dev"] = map[string]string{"activationID": "activation", "caller": "spiffe://example.test/caller"}
 			return c
 		}(), "multiple Substrate claims", nil},
+		{"worker and inbound caller", func() map[string]any {
+			c := withClaim("worker-for-actor.ate.dev", map[string]string{"atespace": "a"})
+			c["inbound-caller.ate.dev"] = map[string]string{"activationID": "activation", "caller": "spiffe://example.test/caller"}
+			return c
+		}(), "multiple Substrate claims", nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			got, err := v.Verify(context.Background(), mintJWT(t, "ES256", "ec-1", key, tc.claims), time.Now())

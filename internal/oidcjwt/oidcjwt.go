@@ -636,6 +636,15 @@ func discoverKeysForIssuer(ctx context.Context, httpClient *http.Client, issuer 
 
 // keysFromJWKSet converts a JWK set into verification keys. origin names where
 // the set came from, for errors and logs.
+// ParseJWKS returns the verification keys from a JSON key set.
+func ParseJWKS(ctx context.Context, raw []byte) ([]*KeyAndID, error) {
+	var set jwkSetT
+	if err := json.Unmarshal(raw, &set); err != nil {
+		return nil, err
+	}
+	return keysFromJWKSet(ctx, set, "document")
+}
+
 func keysFromJWKSet(ctx context.Context, jwkSet jwkSetT, origin string) ([]*KeyAndID, error) {
 	var ret []*KeyAndID
 	skipped := 0

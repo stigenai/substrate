@@ -409,6 +409,36 @@ func TestCheckedRootRefusesSymlinkToSeenDir(t *testing.T) {
 	}
 }
 
+// The actor can replace a directory between the Lstat and the open.
+func TestRemoveDirKeepsReplacedDir(t *testing.T) {
+	path := t.TempDir()
+	d := filepath.Join(path, "d")
+	if err := os.Mkdir(d, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	root := openRoot(t, path)
+	parent, err := root.Open(".")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer parent.Close()
+	info, err := root.Lstat("d")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Keep the old directory, so that no new entry gets its inode.
+	if err := os.Rename(d, filepath.Join(path, "old")); err != nil {
+		t.Fatal(err)
+	}
+	mustWrite(t, filepath.Join(d, "keep"))
+	if err := removeDir(root, parent, nil, "d", info, 0); err == nil {
+		t.Fatal("removeDir() = nil, want an error")
+	}
+	if _, err := os.Stat(filepath.Join(d, "keep")); err != nil {
+		t.Fatal(err)
+	}
+}
+
 // An entry can go away between the Lstat and the removal.
 func TestRemoveEntryIgnoresMissing(t *testing.T) {
 	if err := removeEntry(openRoot(t, t.TempDir()), "gone"); err != nil {

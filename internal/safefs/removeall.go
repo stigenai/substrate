@@ -67,6 +67,12 @@ func remove(dir *os.Root, parent, top *os.File, name string, depth int) error {
 	if !info.IsDir() {
 		return removeEntry(dir, name)
 	}
+	return removeDir(dir, parent, top, name, info, depth)
+}
+
+// removeDir removes the directory name in dir and everything below it. info is
+// the Lstat result for name. The other arguments are those of remove.
+func removeDir(dir *os.Root, parent, top *os.File, name string, info fs.FileInfo, depth int) error {
 	// Best effort: the open, the move or the removal reports the failure. A
 	// move changes "..", so it needs write permission on the directory.
 	_ = dir.Chmod(name, 0o700)

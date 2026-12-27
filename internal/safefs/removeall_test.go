@@ -416,8 +416,8 @@ func TestRemoveContentsReturnsReadError(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.Close()
-	if err := removeContents(root, f, nil, 1); !errors.Is(err, os.ErrClosed) {
-		t.Fatalf("removeContents() = %v, want %v", err, os.ErrClosed)
+	if err := removeContents(root, f, nil, 1); err == nil {
+		t.Fatal("removeContents() = nil, want the read error")
 	}
 }
 

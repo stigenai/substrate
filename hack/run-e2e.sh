@@ -147,7 +147,7 @@ fi
 # suite timeout instead, which skips t.Cleanup, potentially leaking resources.
 # Explicitly setting the E2E_TIMEOUT (default 30m) here avoids this suite-level and
 # test-level timeout conflict.
-default_go_test_args=(-run '^TestRequestParking$' -count=1)
+default_go_test_args=(-run '^TestRequestParking$' -count=10)
 if [[ "${has_p_flag}" == "false" ]]; then
     default_go_test_args+=("-p" "${E2E_PARALLELISM:-4}")
 fi

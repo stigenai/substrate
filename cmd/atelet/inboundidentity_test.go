@@ -156,3 +156,113 @@ func TestInboundIdentitySnapshotFidelity(t *testing.T) {
 		}
 	}
 }
+
+func TestInboundIdentityRefresh(t *testing.T) {
+	for _, tt := range []struct {
+		name string
+		get  func(*ateapi.GetActorInboundIdentityRequest) ([]byte, error)
+		want string
+	}{
+		{"new document", returnDocument("new"), "new"},
+		{"not found", returnError(status.Error(codes.NotFound, "synthetic")), ""},
+		{"aborted", returnError(status.Error(codes.Aborted, "synthetic")), ""},
+		{"failed precondition", returnError(status.Error(codes.FailedPrecondition, "synthetic")), ""},
+		{"unavailable", returnError(status.Error(codes.Unavailable, "synthetic")), "old"},
+		{"permission denied", returnError(status.Error(codes.PermissionDenied, "synthetic")), "old"},
+		{"empty document", returnDocument(""), "old"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			client := &inboundClient{get: returnDocument("old")}
+			r := newSystemInfoVolumeRefresher(nil, nil, withWorkerService(client))
+			v := inboundVolume(filepath.Join(t.TempDir(), "inbound"), "activation-1")
+			if _, err := r.Register(t.Context(), "actor-uid", inboundRef, []*systemInfoVolume{v}); err != nil {
+				t.Fatal(err)
+			}
+			client.get = tt.get
+			r.refreshInbound(t.Context())
+			requireInboundFile(t, v, tt.want)
+			// The registration stays, so a later pass can write again.
+			client.get = returnDocument("later")
+			r.refreshInbound(t.Context())
+			requireInboundFile(t, v, "later")
+		})
+	}
+}
+
+// The RPC of a refresh runs without the actor's lock. The registration can
+// thus change before the answer arrives.
+func TestInboundIdentityRefreshOfStaleRegistration(t *testing.T) {
+	for _, tt := range []struct {
+		name   string
+		change func(*testing.T, *systemInfoVolumeRefresher, *systemInfoVolume)
+		answer func(*ateapi.GetActorInboundIdentityRequest) ([]byte, error)
+		want   string
+	}{
+		{"deregistered", func(t *testing.T, r *systemInfoVolumeRefresher, v *systemInfoVolume) {
+			r.Deregister("actor-uid")
+			if err := os.RemoveAll(v.Root); err != nil {
+				t.Fatal(err)
+			}
+		}, returnDocument("late"), ""},
+		{"registered again", func(t *testing.T, r *systemInfoVolumeRefresher, v *systemInfoVolume) {
+			if _, err := r.Register(t.Context(), "actor-uid", inboundRef, []*systemInfoVolume{inboundVolume(v.Root, "activation-2")}); err != nil {
+				t.Fatal(err)
+			}
+		}, returnError(status.Error(codes.FailedPrecondition, "synthetic")), "activation-2"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			var r *systemInfoVolumeRefresher
+			v := inboundVolume(filepath.Join(t.TempDir(), "inbound"), "activation-1")
+			refreshing := false
+			client := &inboundClient{get: func(req *ateapi.GetActorInboundIdentityRequest) ([]byte, error) {
+				if refreshing && req.GetActivationId() == "activation-1" {
+					tt.change(t, r, v)
+					return tt.answer(req)
+				}
+				return []byte(req.GetActivationId()), nil
+			}}
+			r = newSystemInfoVolumeRefresher(nil, nil, withWorkerService(client))
+			if _, err := r.Register(t.Context(), "actor-uid", inboundRef, []*systemInfoVolume{v}); err != nil {
+				t.Fatal(err)
+			}
+			refreshing = true
+			r.refreshInbound(t.Context())
+			requireInboundFile(t, v, tt.want)
+		})
+	}
+}
+
+func TestInboundIdentityRefreshSkips(t *testing.T) {
+	client := &inboundClient{get: returnDocument("document")}
+	r := newSystemInfoVolumeRefresher(nil, nil, withWorkerService(client))
+	v := inboundVolume(filepath.Join(t.TempDir(), "golden"), "")
+	if _, err := r.Register(t.Context(), "golden-uid", inboundRef, []*systemInfoVolume{v}); err != nil {
+		t.Fatal(err)
+	}
+	r.refreshInbound(t.Context())
+	newSystemInfoVolumeRefresher(nil, nil).refreshInbound(t.Context())
+	if got := client.calls.Load(); got != 0 {
+		t.Errorf("made %d calls, want none for an empty activation or a nil client", got)
+	}
+	requireInboundFile(t, v, "")
+}
+
+func TestInboundIdentityRefreshBeforeBundleSync(t *testing.T) {
+	refreshed := make(chan struct{}, 1)
+	client := &inboundClient{get: returnDocument("document")}
+	r := newSystemInfoVolumeRefresher(nil, nil, withWorkerService(client))
+	r.hasSynced = func() bool { return false }
+	v := inboundVolume(filepath.Join(t.TempDir(), "inbound"), "activation-1")
+	if _, err := r.Register(t.Context(), "actor-uid", inboundRef, []*systemInfoVolume{v}); err != nil {
+		t.Fatal(err)
+	}
+	client.get = func(*ateapi.GetActorInboundIdentityRequest) ([]byte, error) {
+		select {
+		case refreshed <- struct{}{}:
+		default:
+		}
+		return nil, status.Error(codes.Unavailable, "synthetic") // No write races the cleanup of the directory.
+	}
+	go r.run(t.Context())
+	<-refreshed
+}

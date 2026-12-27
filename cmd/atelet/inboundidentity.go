@@ -17,6 +17,9 @@ package main
 import (
 	"context"
 	"errors"
+	"log/slog"
+	"os"
+	"path/filepath"
 	"time"
 
 	"go.ate.dev/substrate/api/ateapi/v1"
@@ -24,12 +27,18 @@ import (
 	"go.ate.dev/substrate/internal/inboundidentity"
 	"go.ate.dev/substrate/internal/proto/ateletpb"
 	"go.ate.dev/substrate/internal/resources"
+	"golang.org/x/sync/errgroup"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 )
 
-// inboundFetchTimeout bounds one GetActorInboundIdentity call.
-const inboundFetchTimeout = 10 * time.Second
+const (
+	// inboundFetchTimeout bounds one GetActorInboundIdentity call.
+	inboundFetchTimeout = 10 * time.Second
+
+	inboundRefreshInterval    = time.Minute
+	inboundRefreshParallelism = 16
+)
 
 var errEmptyInboundDocument = errors.New("ate-api returned an empty inbound identity document")
 
@@ -86,4 +95,70 @@ func hasInboundIdentity(spec *ateletpb.WorkloadSpec) bool {
 		}
 	}
 	return false
+}
+
+// inboundTarget is one inbound identity volume of a registered actor.
+type inboundTarget struct {
+	actor        *registeredActor
+	volume       *systemInfoVolume
+	activationID string
+}
+
+// refreshInbound renews the document of each registered activation once.
+func (r *systemInfoVolumeRefresher) refreshInbound(ctx context.Context) {
+	if r.workerService == nil {
+		return
+	}
+	var targets []inboundTarget
+	r.mu.Lock()
+	for _, actor := range r.actors {
+		for _, v := range actor.volumes {
+			for _, ds := range v.Spec.GetDataSources() {
+				if id := ds.GetInboundIdentity().GetActivationId(); id != "" {
+					targets = append(targets, inboundTarget{actor, v, id})
+				}
+			}
+		}
+	}
+	r.mu.Unlock()
+
+	var g errgroup.Group
+	g.SetLimit(inboundRefreshParallelism)
+	for _, target := range targets {
+		g.Go(func() error {
+			r.refreshInboundTarget(ctx, target)
+			return nil
+		})
+	}
+	_ = g.Wait()
+}
+
+func (r *systemInfoVolumeRefresher) refreshInboundTarget(ctx context.Context, target inboundTarget) {
+	actor, v := target.actor, target.volume
+	// Fetch without actor.mu, so Terminate does not wait for the RPC.
+	document, err := r.fetchInbound(ctx, actor.ref, actor.uid, target.activationID)
+
+	actor.mu.Lock()
+	defer actor.mu.Unlock()
+	// A newer registration of the actor uses the same path.
+	if actor.stale {
+		return
+	}
+	attrs := []any{slog.String("actor_uid", actor.uid), slog.String("activation_id", target.activationID)}
+	if err == nil {
+		_, err = v.apply(map[string][]byte{inboundidentity.FileName: document})
+	} else if code := status.Code(err); code == codes.NotFound || code == codes.Aborted || code == codes.FailedPrecondition {
+		// The activation ended. Stop its callers now, not at valid_until.
+		removeErr := os.Remove(filepath.Join(v.Root, inboundidentity.FileName))
+		if removeErr == nil {
+			slog.WarnContext(ctx, "Removed inbound identity", append(attrs, slog.Any("reason", err))...)
+		}
+		if removeErr == nil || errors.Is(removeErr, os.ErrNotExist) {
+			return
+		}
+		err = removeErr
+	}
+	if err != nil {
+		slog.WarnContext(ctx, "Failed to refresh inbound identity", append(attrs, slog.Any("err", err))...)
+	}
 }

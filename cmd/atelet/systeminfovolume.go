@@ -395,6 +395,8 @@ func (r *systemInfoVolumeRefresher) eventHandler() cache.ResourceEventHandler {
 // run drains the queue until ctx ends.
 func (r *systemInfoVolumeRefresher) run(ctx context.Context) {
 	defer r.queue.ShutDown()
+	// Before the wait: inbound documents do not depend on the trust bundles.
+	go wait.UntilWithContext(ctx, r.refreshInbound, inboundRefreshInterval)
 	if r.hasSynced != nil && !cache.WaitForCacheSync(ctx.Done(), r.hasSynced) {
 		return
 	}

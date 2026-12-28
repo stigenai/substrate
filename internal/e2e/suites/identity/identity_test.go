@@ -29,6 +29,7 @@ import (
 	"time"
 
 	"go.ate.dev/substrate/api/ateapi/v1"
+	"go.ate.dev/substrate/internal/atenet"
 	"go.ate.dev/substrate/internal/e2e"
 	"go.ate.dev/substrate/internal/preview"
 	"go.ate.dev/substrate/internal/resources"
@@ -304,6 +305,10 @@ func TestInboundIdentityAcrossResume(t *testing.T) {
 		if got.SPIFFEID != caller || got.ActivationID != actor.GetStatus().GetInboundActivation().GetActivationId() {
 			t.Fatalf("verify %q: caller or activation differs from the mint inputs", id)
 		}
+		code, seen := callInbound(t, ctx, router, ref, token)
+		if code != http.StatusOK || seen["caller"] != caller || seen["activation_id"] != got.ActivationID {
+			t.Fatalf("actor %q: status %d and response %v for its own token", id, code, seen)
+		}
 		return path, token, mintTime, got.ActivationID
 	}
 
@@ -311,6 +316,9 @@ func TestInboundIdentityAcrossResume(t *testing.T) {
 	createAndResumeActor(t, ctx, clients, atespace, first)
 	_, oldToken, oldMintTime, oldActivation := mintAndVerify(first, true)
 	ref := &ateapi.ObjectRef{Atespace: atespace, Name: first}
+	if code, seen := callInbound(t, ctx, router, ref, ""); code != http.StatusUnauthorized {
+		t.Errorf("actor %q: status %d and response %v without a token, want 401", first, code, seen)
+	}
 	if _, err := clients.SubstrateAPI.SuspendActor(ctx, &ateapi.SuspendActorRequest{Actor: ref}); err != nil {
 		t.Fatalf("suspend actor %q: %v", first, err)
 	}
@@ -325,11 +333,45 @@ func TestInboundIdentityAcrossResume(t *testing.T) {
 	if _, err := inboundidentity.Verify(ctx, newPath, oldToken, oldMintTime); err == nil {
 		t.Error("the new document accepts the token from before suspend")
 	}
+	if code, seen := callInbound(t, ctx, router, ref, oldToken); code != http.StatusUnauthorized {
+		t.Errorf("actor %q: status %d and response %v for the token from before suspend, want 401", first, code, seen)
+	}
 	createAndResumeActor(t, ctx, clients, atespace, second)
 	otherPath, _, _, _ := mintAndVerify(second, false)
 	if _, err := inboundidentity.Verify(ctx, otherPath, newToken, newMintTime); err == nil {
 		t.Error("the second actor's document accepts the first actor's token")
 	}
+	if code, seen := callInbound(t, ctx, router, &ateapi.ObjectRef{Atespace: atespace, Name: second}, newToken); code != http.StatusUnauthorized {
+		t.Errorf("actor %q: status %d and response %v for the first actor's token, want 401", second, code, seen)
+	}
+}
+
+// callInbound sends token through the router to the probe's /inbound, where the
+// actor checks it. An empty token sends no Authorization header.
+func callInbound(t *testing.T, ctx context.Context, rc *e2e.RouterClient, ref *ateapi.ObjectRef, token string) (int, map[string]string) {
+	t.Helper()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, rc.BaseURL()+"/inbound", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set(atenet.TargetActorHeader, resources.ActorRefFromObjectRef(ref).String())
+	if token != "" {
+		req.Header.Set("Authorization", "Bearer "+token)
+	}
+	resp, err := rc.DoReq(req)
+	if err != nil {
+		t.Fatalf("GET /inbound on %q: %v", ref.GetName(), err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		body, _ := io.ReadAll(resp.Body)
+		return resp.StatusCode, map[string]string{"error": string(body)}
+	}
+	var out map[string]string
+	if err := json.NewDecoder(resp.Body).Decode(&out); err != nil {
+		t.Fatalf("decode /inbound from %q: %v", ref.GetName(), err)
+	}
+	return resp.StatusCode, out
 }
 
 // waitForTrust polls the probe until its projected trust bundle equals want;

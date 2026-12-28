@@ -41,6 +41,8 @@ import (
 	"sync/atomic"
 	"syscall"
 	"time"
+
+	"go.ate.dev/substrate/pkg/inboundidentity"
 )
 
 // The systemInfo volume data-source files that probe.yaml.tmpl mounts at
@@ -270,6 +272,24 @@ func whoami(w http.ResponseWriter, _ *http.Request) {
 	}
 
 	writeJSON(w, resp)
+}
+
+// inboundFile is the document under e2e.InboundIdentityMountPath.
+const inboundFile = "/run/ate-inbound-identity/inbound.json"
+
+// inbound authenticates its caller the way an actor's inbound API does.
+func inbound(w http.ResponseWriter, r *http.Request) {
+	token, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
+	if !ok {
+		http.Error(w, "no bearer token", http.StatusUnauthorized)
+		return
+	}
+	caller, err := inboundidentity.Verify(r.Context(), inboundFile, token, time.Now())
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusUnauthorized)
+		return
+	}
+	writeJSON(w, map[string]string{"caller": caller.SPIFFEID, "activation_id": caller.ActivationID})
 }
 
 // readfile reports the contents of a path inside the actor, so a test can
@@ -791,6 +811,7 @@ func main() {
 	mux.HandleFunc("/stdin", stdin)
 	mux.HandleFunc("/exit", exit)
 	mux.HandleFunc("/healthz", healthz)
+	mux.HandleFunc("/inbound", inbound)
 
 	const addr = ":80"
 	log.Printf("probe listening on %s", addr)

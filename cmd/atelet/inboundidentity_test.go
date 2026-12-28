@@ -15,8 +15,10 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"fmt"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
@@ -183,6 +185,16 @@ func TestInboundIdentityRefresh(t *testing.T) {
 			client.get = tt.get
 			r.refreshInbound(t.Context())
 			requireInboundFile(t, v, tt.want)
+			if tt.want == "" {
+				var logs bytes.Buffer
+				previous := slog.Default()
+				t.Cleanup(func() { slog.SetDefault(previous) })
+				slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
+				r.refreshInbound(t.Context())
+				if strings.Contains(logs.String(), "Failed to refresh inbound identity") {
+					t.Error("refresh warned after the document was already removed")
+				}
+			}
 			// The registration stays, so a later pass can write again.
 			client.get = returnDocument("later")
 			r.refreshInbound(t.Context())
@@ -298,6 +310,9 @@ func TestInboundIdentityReload(t *testing.T) {
 			r := newSystemInfoVolumeRefresher(nil, nil, withWorkerService(client))
 			if err := r.loadInbound(t.Context(), actorsDir); err != nil {
 				t.Fatal(err)
+			}
+			if got := r.actors["actor-uid"] != nil; got != tt.adopt {
+				t.Errorf("actor registered = %v, want %v", got, tt.adopt)
 			}
 			requireInboundFile(t, v, tt.file)
 			r.refreshInbound(t.Context())

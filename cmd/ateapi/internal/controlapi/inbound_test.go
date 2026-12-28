@@ -208,6 +208,9 @@ func TestMintActorInboundJwtRefused(t *testing.T) {
 			c.store.actor.Status.State = ateapi.ActorState_ACTOR_STATE_SUSPENDED
 		}},
 		{name: "no activation", want: codes.FailedPrecondition, mutate: func(c *inboundMintCase) { c.store.actor.Status.InboundActivation = nil }},
+		{name: "empty activation ID", want: codes.FailedPrecondition, mutate: func(c *inboundMintCase) {
+			c.store.actor.Status.InboundActivation.ActivationId = ""
+		}},
 		{name: "template recreated", want: codes.FailedPrecondition, message: "actor activation predates its template; suspend and resume the actor",
 			mutate: func(c *inboundMintCase) { c.store.template.Metadata.Uid = inboundActorUID }},
 		{name: "signing fault", want: codes.Unavailable, mutate: func(c *inboundMintCase) { c.pool = &localjwtauthority.ConcretePool{} }},

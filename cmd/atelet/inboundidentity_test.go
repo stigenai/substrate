@@ -183,13 +183,17 @@ func TestInboundIdentityRefresh(t *testing.T) {
 				t.Fatal(err)
 			}
 			client.get = tt.get
+			var logs bytes.Buffer
+			previous := slog.Default()
+			t.Cleanup(func() { slog.SetDefault(previous) })
+			slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
 			r.refreshInbound(t.Context())
 			requireInboundFile(t, v, tt.want)
 			if tt.want == "" {
-				var logs bytes.Buffer
-				previous := slog.Default()
-				t.Cleanup(func() { slog.SetDefault(previous) })
-				slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
+				if !strings.Contains(logs.String(), "Removed inbound identity") {
+					t.Error("refresh did not warn after document removal")
+				}
+				logs.Reset()
 				r.refreshInbound(t.Context())
 				if strings.Contains(logs.String(), "Failed to refresh inbound identity") {
 					t.Error("refresh warned after the document was already removed")
@@ -254,11 +258,26 @@ func TestInboundIdentityRefreshSkips(t *testing.T) {
 		t.Fatal(err)
 	}
 	r.refreshInbound(t.Context())
-	newSystemInfoVolumeRefresher(nil, nil).refreshInbound(t.Context())
 	if got := client.calls.Load(); got != 0 {
 		t.Errorf("made %d calls, want none for an empty activation or a nil client", got)
 	}
 	requireInboundFile(t, v, "")
+
+	actorsDir := t.TempDir()
+	v = inboundVolume(filepath.Join(actorsDir, "actor-uid", "system-info", "inbound"), "activation-1")
+	document := inboundDocumentJSON("actor-uid", 1<<40)
+	if _, err := v.apply(map[string][]byte{inboundidentity.FileName: []byte(document)}); err != nil {
+		t.Fatal(err)
+	}
+	withoutClient := newSystemInfoVolumeRefresher(nil, nil)
+	if err := withoutClient.loadInbound(t.Context(), actorsDir); err != nil {
+		t.Fatal(err)
+	}
+	if withoutClient.actors["actor-uid"] == nil {
+		t.Fatal("loadInbound did not register the actor")
+	}
+	withoutClient.refreshInbound(t.Context())
+	requireInboundFile(t, v, document)
 }
 
 func TestInboundIdentityRefreshBeforeBundleSync(t *testing.T) {

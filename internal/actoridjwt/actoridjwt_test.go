@@ -107,13 +107,15 @@ func TestClaimsToWireInboundCaller(t *testing.T) {
 		t.Fatalf("unexpected claim: %v %v %v", kind, claim, ok)
 	}
 	for name, change := range map[string]func(*Claims){
-		"activation":  func(c *Claims) { c.Substrate.ActivationID = "" },
-		"caller":      func(c *Claims) { c.Substrate.Caller = "" },
-		"node":        func(c *Claims) { c.Substrate.Node = "node" },
-		"supervisor":  func(c *Claims) { c.Substrate.Supervisor = &SupervisorClaims{} },
-		"certificate": func(c *Claims) { c.ClientCertificateSHA256 = []byte{1} },
-		"actor":       func(c *Claims) { c.Kind = KindActor },
-		"worker":      func(c *Claims) { c.Kind = KindWorkerForActor },
+		"activation":            func(c *Claims) { c.Substrate.ActivationID = "" },
+		"caller":                func(c *Claims) { c.Substrate.Caller = "" },
+		"node":                  func(c *Claims) { c.Substrate.Node = "node" },
+		"supervisor":            func(c *Claims) { c.Substrate.Supervisor = &SupervisorClaims{} },
+		"certificate":           func(c *Claims) { c.ClientCertificateSHA256 = []byte{1} },
+		"actor":                 func(c *Claims) { c.Kind = KindActor },
+		"actor with activation": func(c *Claims) { c.Kind, c.Substrate.Caller = KindActor, "" },
+		"actor with caller":     func(c *Claims) { c.Kind, c.Substrate.ActivationID = KindActor, "" },
+		"worker":                func(c *Claims) { c.Kind = KindWorkerForActor },
 	} {
 		t.Run(name, func(t *testing.T) {
 			claims := base

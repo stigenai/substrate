@@ -67,7 +67,7 @@ func Verify(ctx context.Context, documentPath, token string, now time.Time) (*Ca
 		return nil, errors.New("invalid inbound token")
 	}
 	actor := claims.Substrate
-	if claims.Kind != actoridjwt.KindInboundCaller || actor == nil ||
+	if claims.Kind != actoridjwt.KindInboundCaller ||
 		actor.Atespace != doc.Atespace || actor.ActorName != doc.ActorName ||
 		actor.ActorUID != doc.ActorUID || actor.ActivationID != doc.ActivationID {
 		return nil, errors.New("inbound token identity mismatch")

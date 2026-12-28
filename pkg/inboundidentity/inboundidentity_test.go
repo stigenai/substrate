@@ -154,6 +154,7 @@ func TestVerifyTokenKind(t *testing.T) {
 		{name: "valid", inbound: true},
 		{name: "actor", actor: true},
 		{name: "worker", worker: true},
+		{name: "no Substrate claim"},
 		{name: "mixed", actor: true, inbound: true},
 		{name: "bad signature", inbound: true, badSignature: true},
 		{name: "missing document", inbound: true, missingDocument: true},

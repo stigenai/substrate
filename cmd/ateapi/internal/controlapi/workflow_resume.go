@@ -193,10 +193,7 @@ func validateProtectedRestore(actor *ateapi.Actor, tmpl *ateapi.ActorTemplate) e
 		return nil
 	}
 	if snap := snapshotToResume(actor.GetStatus()); snap.GetFidelity() == ateapi.SnapshotFidelity_SNAPSHOT_FIDELITY_MEMORY && !templateReplaced(snap, tmpl) {
-		if activation != nil {
-			return apierror.FailedPrecondition("protected supervisor cannot restore a memory snapshot")
-		}
-		return apierror.FailedPrecondition("inbound identity cannot restore a memory snapshot")
+		return apierror.FailedPrecondition("an actor with a supervisor bootstrap or inbound identity cannot restore a memory snapshot")
 	}
 	return nil
 }

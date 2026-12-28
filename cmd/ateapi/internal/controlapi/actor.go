@@ -632,14 +632,14 @@ func (s *RPCService) MintActorInboundJwt(ctx context.Context, req *ateapi.MintAc
 		return nil, resources.ToAPIError(errs)
 	}
 	actorRef := resources.ActorRefFromObjectRef(req.GetActor())
-	caller, ok := principal.FromContext(ctx)
+	caller, _ := principal.FromContext(ctx)
 	refuse := func(err error) (*ateapi.MintActorInboundJwtResponse, error) {
 		slog.WarnContext(ctx, "Refused an inbound actor token", slog.String("caller", caller.ID), slog.String("actor", actorRef.String()), slog.Any("reason", err))
 		return nil, err
 	}
 	// Principal IDs are not qualified by issuer, so a JWT subject can equal a
-	// listed SPIFFE ID.
-	if !ok || caller.Kind != principal.KindMTLS {
+	// listed SPIFFE ID. A context without a principal has an empty kind.
+	if caller.Kind != principal.KindMTLS {
 		return refuse(apierror.PermissionDenied("inbound actor tokens require an mTLS client"))
 	}
 	actor, err := s.impl.GetActor(ctx, actorRef)

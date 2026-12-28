@@ -100,6 +100,19 @@ func TestSupervisorEmptyActivationNeverMints(t *testing.T) {
 	}
 }
 
+func TestSupervisorProjectionWithoutWorkerNeverMints(t *testing.T) {
+	client := &bootstrapClient{}
+	r := newSystemInfoVolumeRefresher(nil, nil, withWorkerService(client))
+	v := protectedVolume(filepath.Join(t.TempDir(), "protected"))
+	v.Spec.DataSources[0].GetSupervisorBootstrap().WorkerUid = ""
+	if _, err := r.Register(t.Context(), "actor-uid", resources.ActorRef{Atespace: "team-a", Name: "actor"}, []*systemInfoVolume{v}); err == nil {
+		t.Fatal("projection without a worker accepted")
+	}
+	if client.request != nil {
+		t.Fatal("projection without a worker asked for a token")
+	}
+}
+
 func TestSupervisorProjectionUnavailableFailsClosed(t *testing.T) {
 	for _, configured := range []bool{false, true} {
 		t.Run(fmt.Sprint(configured), func(t *testing.T) {

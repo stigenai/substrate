@@ -51,6 +51,7 @@ func TestDescribe(t *testing.T) {
 		{"mixed volume", Profile, []string{caller}, volumes, true},
 		{"two inbound sources", Profile, []string{caller}, volumes, true},
 		{"no source", Profile, []string{caller}, volumes, false},
+		{"separate volume with other sources", Profile, []string{caller}, volumes, false},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			source := &ateapi.InboundIdentityDataSource{Profile: tt.profile, AllowedCallerSpiffeIds: tt.callers}
@@ -68,6 +69,10 @@ func TestDescribe(t *testing.T) {
 				})
 			case "two inbound sources":
 				template.Volumes = append(template.Volumes, volume)
+			case "separate volume with other sources":
+				template.Volumes = append(template.Volumes, &ateapi.Volume{SystemInfo: &ateapi.SystemInfoVolumeSource{
+					DataSources: []*ateapi.SystemInfoDataSource{{ActorMetadata: &ateapi.ActorMetadataDataSource{}}, {TrustBundle: &ateapi.TrustBundleDataSource{}}},
+				}})
 			case "no source":
 				template.Volumes = nil
 				source = nil

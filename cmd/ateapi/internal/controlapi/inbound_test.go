@@ -376,6 +376,9 @@ func TestInboundTemplateRefusedBeforeClaim(t *testing.T) {
 func TestInboundStaleActivationCrashesResume(t *testing.T) {
 	for name, mutate := range map[string]func(*ateapi.Actor, *ateapi.ActorTemplate){
 		"no activation": func(a *ateapi.Actor, _ *ateapi.ActorTemplate) { a.Status.InboundActivation = nil },
+		"empty activation ID": func(a *ateapi.Actor, _ *ateapi.ActorTemplate) {
+			a.Status.InboundActivation.ActivationId = ""
+		},
 		"replaced template": func(_ *ateapi.Actor, tmpl *ateapi.ActorTemplate) {
 			tmpl.Metadata.Uid = "22222222-2222-4222-8222-222222222222"
 		},

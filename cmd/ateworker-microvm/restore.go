@@ -579,7 +579,8 @@ func (s *AteWorkerService) cleanupFailedRestoreRootfs(ctx context.Context, actor
 // reach its kata-agent before the workload serves any inbound traffic. Because
 // the restoreMemoryFidelity and RestoreWorkload defers tear down the VMM,
 // virtiofsd, rootfs mounts, network, and hosted-actor slot on the way out, the
-// failed attempt leaves no worker-local state behind and is safe for the caller
+// failed attempt leaves no worker-local state behind (unless the cgroup kill
+// fails, which keeps the sandbox dirs and upper dir) and is safe for the caller
 // to retry (re-staging the snapshot if it was dropped above). When the caller's
 // own context ended, wrap ctx.Err() so the server reports the context status
 // instead.

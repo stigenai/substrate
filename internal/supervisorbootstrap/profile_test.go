@@ -43,6 +43,63 @@ func TestDescribe(t *testing.T) {
 	}
 }
 
+func TestMatches(t *testing.T) {
+	for name, tc := range map[string]struct {
+		template   func(*ateapi.ActorTemplate)
+		activation func(*ateapi.SupervisorActivation) *ateapi.SupervisorActivation
+		want       bool
+		wantErr    bool
+	}{
+		"equal": {want: true},
+		"other activation and worker": {want: true, activation: func(a *ateapi.SupervisorActivation) *ateapi.SupervisorActivation {
+			a.ActivationId, a.WorkerUid = "other", "other"
+			return a
+		}},
+		"template UID": {activation: func(a *ateapi.SupervisorActivation) *ateapi.SupervisorActivation {
+			a.TemplateUid = "other"
+			return a
+		}},
+		"template digest": {activation: func(a *ateapi.SupervisorActivation) *ateapi.SupervisorActivation {
+			a.TemplateDigest = "other"
+			return a
+		}},
+		"image digest": {activation: func(a *ateapi.SupervisorActivation) *ateapi.SupervisorActivation {
+			a.ImageDigest = "other"
+			return a
+		}},
+		"launch digest": {activation: func(a *ateapi.SupervisorActivation) *ateapi.SupervisorActivation {
+			a.LaunchDigest = "other"
+			return a
+		}},
+		"profile": {activation: func(a *ateapi.SupervisorActivation) *ateapi.SupervisorActivation {
+			a.Profile = "other"
+			return a
+		}},
+		"no activation":     {activation: func(*ateapi.SupervisorActivation) *ateapi.SupervisorActivation { return nil }},
+		"ordinary template": {template: func(v *ateapi.ActorTemplate) { v.Volumes = nil }},
+		"refused template":  {wantErr: true, template: func(v *ateapi.ActorTemplate) { v.SnapshotConfig = nil }},
+	} {
+		t.Run(name, func(t *testing.T) {
+			template := supervisorbootstraptest.Template()
+			activation, err := supervisorbootstrap.Describe(template)
+			if err != nil {
+				t.Fatalf("Describe: %v", err)
+			}
+			activation.ActivationId, activation.WorkerUid = "activation-1", "worker-1"
+			if tc.activation != nil {
+				activation = tc.activation(activation)
+			}
+			if tc.template != nil {
+				tc.template(template)
+			}
+			got, err := supervisorbootstrap.Matches(template, activation)
+			if got != tc.want || (err != nil) != tc.wantErr {
+				t.Fatalf("Matches = %v, %v, want %v, error %v", got, err, tc.want, tc.wantErr)
+			}
+		})
+	}
+}
+
 func TestDescribeDenials(t *testing.T) {
 	for name, mutate := range map[string]func(*ateapi.ActorTemplate){
 		"profile": func(v *ateapi.ActorTemplate) {

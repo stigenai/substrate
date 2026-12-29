@@ -72,8 +72,7 @@ func TestWalk(t *testing.T) {
 		want    []string
 		wantErr string
 		present []string
-		// absent lists paths that the walk must not visit.
-		absent []string
+		starts  []string
 	}{
 		{
 			name: "entries once, parents first",
@@ -110,7 +109,8 @@ func TestWalk(t *testing.T) {
 				}
 				return nil
 			},
-			want: []string{"", "victim"},
+			starts: []string{"victim"},
+			want:   []string{"victim"},
 		},
 		{
 			name: "swap for a symlink to a sibling",
@@ -124,7 +124,8 @@ func TestWalk(t *testing.T) {
 				}
 				return nil
 			},
-			want: []string{"", "sibling", "sibling/f", "victim"},
+			starts: []string{"victim", "sibling"},
+			want:   []string{"sibling", "sibling/f", "victim"},
 		},
 		{
 			name: "swap for a FIFO",
@@ -143,7 +144,8 @@ func TestWalk(t *testing.T) {
 				}
 				return nil
 			},
-			want: []string{"", "victim"},
+			starts: []string{"victim"},
+			want:   []string{"victim"},
 		},
 		{
 			name: "swap for another directory",
@@ -161,7 +163,8 @@ func TestWalk(t *testing.T) {
 				}
 				return nil
 			},
-			want: []string{"", "victim"},
+			starts: []string{"victim"},
+			want:   []string{"victim"},
 		},
 		{
 			name: "swap for a symlink to a renamed copy",
@@ -180,9 +183,8 @@ func TestWalk(t *testing.T) {
 				}
 				return nil
 			},
-			// The walk can reach x or not, so want is empty. It must not
-			// reach x through the symlink.
-			absent: []string{"victim/f"},
+			starts: []string{"victim", "x"},
+			want:   []string{"victim", "x", "x/f"},
 		},
 		{
 			name: "entry removed in fn",
@@ -195,7 +197,8 @@ func TestWalk(t *testing.T) {
 				}
 				return nil
 			},
-			want: []string{"", "victim"},
+			starts: []string{"victim"},
+			want:   []string{"victim"},
 		},
 		{
 			name: "SkipDir skips a directory",
@@ -283,7 +286,7 @@ func TestWalk(t *testing.T) {
 			}
 			defer r.Close()
 			var got []string
-			err = Walk(r, ".", func(_ *os.Root, _, path string, _ fs.FileInfo) error {
+			visit := func(_ *os.Root, _, path string, _ fs.FileInfo) error {
 				rel, _ := filepath.Rel(root, path)
 				if rel == "." {
 					rel = ""
@@ -296,7 +299,19 @@ func TestWalk(t *testing.T) {
 					return tc.onEntry(t, root, outside, rel)
 				}
 				return nil
-			})
+			}
+			// Start at each swap target to avoid changes to an active
+			// directory stream in its parent.
+			starts := tc.starts
+			if starts == nil {
+				starts = []string{"."}
+			}
+			for _, start := range starts {
+				err = Walk(r, start, visit)
+				if err != nil {
+					break
+				}
+			}
 			if tc.wantErr != "" {
 				if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
 					t.Fatalf("got error %v, want %q", err, tc.wantErr)
@@ -314,18 +329,13 @@ func TestWalk(t *testing.T) {
 				if p != "" && !slices.Contains(got[:i], filepath.Dir(p)) && filepath.Dir(p) != "." {
 					t.Errorf("visited %q before its parent", p)
 				}
-				if p != "" && filepath.Dir(p) == "." && got[0] != "" {
+				if tc.starts == nil && p != "" && filepath.Dir(p) == "." && got[0] != "" {
 					t.Errorf("visited %q before the root", p)
 				}
 			}
 			for _, p := range tc.present {
 				if !slices.Contains(got, p) {
 					t.Errorf("did not visit %q", p)
-				}
-			}
-			for _, p := range tc.absent {
-				if slices.Contains(got, p) {
-					t.Errorf("visited %q", p)
 				}
 			}
 			if tc.want != nil {
@@ -347,7 +357,6 @@ func TestWalk(t *testing.T) {
 	}
 }
 
-// TestWalkChmodConfined shows fn's chmod through dir does not follow a swap.
 func TestWalkStartError(t *testing.T) {
 	root, err := os.OpenRoot(t.TempDir())
 	if err != nil {
@@ -364,6 +373,7 @@ func TestWalkStartError(t *testing.T) {
 	}
 }
 
+// TestWalkChmodConfined shows fn's chmod through dir does not follow a swap.
 func TestWalkChmodConfined(t *testing.T) {
 	root, outside := t.TempDir(), t.TempDir()
 	mustWrite(t, filepath.Join(root, "victim", "f"))
@@ -377,7 +387,7 @@ func TestWalkChmodConfined(t *testing.T) {
 	}
 	defer r.Close()
 	var swapped bool
-	err = Walk(r, ".", func(dir *os.Root, name, path string, info fs.FileInfo) error {
+	err = Walk(r, "victim", func(dir *os.Root, name, path string, info fs.FileInfo) error {
 		if name == "victim" {
 			if swapped {
 				t.Fatal("visited victim more than once")
@@ -393,6 +403,9 @@ func TestWalkChmodConfined(t *testing.T) {
 	})
 	if err != nil {
 		t.Fatal(err)
+	}
+	if !swapped {
+		t.Fatal("did not visit victim")
 	}
 	if fi, _ := os.Stat(outside); fi.Mode().Perm() != 0o555 {
 		t.Fatalf("outside mode %v, want 0555", fi.Mode().Perm())

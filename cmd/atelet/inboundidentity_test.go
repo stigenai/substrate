@@ -347,6 +347,52 @@ func TestInboundIdentityReload(t *testing.T) {
 	}
 }
 
+func TestInboundIdentityReloadIOErrors(t *testing.T) {
+	for _, tt := range []struct {
+		path      string
+		directory bool
+		message   string
+	}{
+		{"broken/system-info", false, "Failed to list inbound identity volumes"},
+		{filepath.Join("broken", "system-info", "inbound", inboundidentity.FileName), true, "Failed to read inbound identity"},
+	} {
+		t.Run(tt.message, func(t *testing.T) {
+			actorsDir := t.TempDir()
+			path := filepath.Join(actorsDir, tt.path)
+			if tt.directory {
+				if err := os.MkdirAll(path, 0o700); err != nil {
+					t.Fatal(err)
+				}
+			} else {
+				if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(path, nil, 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			v := inboundVolume(filepath.Join(actorsDir, "actor-uid", "system-info", "inbound"), "activation-1")
+			if _, err := v.apply(map[string][]byte{inboundidentity.FileName: []byte(inboundDocumentJSON("actor-uid", 1<<40))}); err != nil {
+				t.Fatal(err)
+			}
+			var logs bytes.Buffer
+			previous := slog.Default()
+			t.Cleanup(func() { slog.SetDefault(previous) })
+			slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
+			client := &inboundClient{get: returnDocument("renewed")}
+			r := newSystemInfoVolumeRefresher(nil, nil, withWorkerService(client))
+			if err := r.loadInbound(t.Context(), actorsDir); err != nil {
+				t.Fatal(err)
+			}
+			if !strings.Contains(logs.String(), tt.message) || !strings.Contains(logs.String(), path) {
+				t.Errorf("missing %q for %s in logs: %s", tt.message, path, &logs)
+			}
+			r.refreshInbound(t.Context())
+			requireInboundFile(t, v, "renewed")
+		})
+	}
+}
+
 func TestInboundIdentityReloadKeepsRegistration(t *testing.T) {
 	actorsDir := t.TempDir()
 	r := newSystemInfoVolumeRefresher(nil, nil, withWorkerService(&inboundClient{get: returnDocument(inboundDocumentJSON("actor-uid", 1<<40))}))

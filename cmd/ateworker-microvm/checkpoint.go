@@ -609,7 +609,11 @@ func (s *AteWorkerService) endPreviousActivation(ctx context.Context, actorUID s
 			s.readFinal(ctx, old)
 		}
 		if err := s.teardownActor(ctx, actorUID, actorDirs, ra); err != nil {
-			return fmt.Errorf("while stopping the actor's previous micro-VM: %w", err)
+			// The caller returns on this error, so free the worker slot here.
+			if old != nil {
+				s.recordFinal(ctx, old)
+			}
+			return errors.Join(fmt.Errorf("while stopping the actor's previous micro-VM: %w", err), s.unhostActor(ctx, actorUID))
 		}
 	}
 	if old != nil {

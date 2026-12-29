@@ -122,13 +122,11 @@ func (s *Server) bootstrapTemplateMatches(ctx context.Context, actor *ateapi.Act
 	if supervisorbootstrap.IsGoldenActor(template, actor) {
 		return errors.New("actor is golden")
 	}
-	activation := actor.GetStatus().GetSupervisorActivation()
-	expected, err := supervisorbootstrap.Describe(template)
-	if err != nil || expected == nil {
+	matches, err := supervisorbootstrap.Matches(template, actor.GetStatus().GetSupervisorActivation())
+	if err != nil {
 		return errors.New("template is not a protected supervisor")
 	}
-	expected.ActivationId, expected.WorkerUid = activation.GetActivationId(), activation.GetWorkerUid()
-	if !proto.Equal(expected, activation) {
+	if !matches {
 		return errors.New("template differs from the recorded activation")
 	}
 	return nil

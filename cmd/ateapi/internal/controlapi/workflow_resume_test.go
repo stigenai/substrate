@@ -39,6 +39,7 @@ import (
 	"go.ate.dev/substrate/internal/preview"
 	"go.ate.dev/substrate/internal/proto/ateletpb"
 	"go.ate.dev/substrate/internal/resources"
+	"go.ate.dev/substrate/internal/supervisorbootstrap/supervisorbootstraptest"
 	"go.ate.dev/substrate/internal/volume"
 	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
 	"go.opentelemetry.io/otel/sdk/metric/metricdata"
@@ -1168,6 +1169,59 @@ func TestValidateAssignedWorker(t *testing.T) {
 				t.Errorf("worker version moved %d -> %d, want no write", seeded.GetMetadata().GetVersion(), storedWorker.GetMetadata().GetVersion())
 			}
 		})
+	}
+}
+
+// ResumeActor refuses a bad template before this step, so only a direct call
+// reaches the refusal in ensureWorkerAssigned.
+func TestEnsureWorkerAssigned_ResumingRefusesInvalidSupervisorTemplate(t *testing.T) {
+	ctx := context.Background()
+	persistence := newTestPersistence(t)
+	actorRef := resources.ActorRef{Atespace: "team-a", Name: "id1"}
+	worker := testWorkerUID("pod-1")
+	seedWorkflowActor(t, ctx, persistence, actorRef, "ns", "tmpl1", ateapi.ActorState_ACTOR_STATE_RESUMING, func(a *ateapi.Actor) {
+		a.Status.SupervisorActivation = &ateapi.SupervisorActivation{ActivationId: "activation-1"}
+		a.Status.WorkerAssignment = &ateapi.WorkerAssignment{
+			Worker:       &ateapi.ObjectRef{Name: worker},
+			WorkerPodUid: worker,
+		}
+	})
+	actor, err := persistence.GetActor(ctx, actorRef)
+	if err != nil {
+		t.Fatalf("GetActor: %v", err)
+	}
+	if _, err := persistence.CreateWorker(ctx, &ateapi.Worker{
+		Metadata:        &ateapi.ResourceMetadata{Name: worker},
+		WorkerNamespace: "worker-ns",
+		WorkerPool:      "pool",
+		WorkerPod:       "pod-1",
+		WorkerPodUid:    worker,
+		Status: registered(&ateapi.WorkerStatus{
+			State:          ateapi.WorkerState_WORKER_STATE_ACTIVE,
+			Capacity:       &ateapi.WorkerResources{Actors: 1},
+			SandboxClasses: workerSandboxClasses(testSandboxRuntime()),
+		}),
+	}); err != nil {
+		t.Fatalf("CreateWorker: %v", err)
+	}
+	seedAssignment(t, persistence, worker, &ateapi.ActorAssignment{
+		Actor:    &ateapi.ObjectRef{Atespace: "team-a", Name: "id1"},
+		ActorUid: actor.GetMetadata().GetUid(),
+	})
+	tmpl := supervisorbootstraptest.Template()
+	tmpl.Containers = nil
+
+	w := &ActorWorkflow{gates: testGates, store: persistence, scheduler: scheduling.New(nil)}
+	_, _, err = w.ensureWorkerAssigned(ctx, actorRef, actor, tmpl, store.Precondition{})
+	if apierror.Code(err) != codes.FailedPrecondition {
+		t.Fatalf("ensureWorkerAssigned() error = %v, want FailedPrecondition", err)
+	}
+	stored, err := persistence.GetActor(ctx, actorRef)
+	if err != nil {
+		t.Fatalf("GetActor: %v", err)
+	}
+	if got := stored.GetStatus().GetState(); got != ateapi.ActorState_ACTOR_STATE_RESUMING {
+		t.Errorf("stored state = %v, want RESUMING", got)
 	}
 }
 

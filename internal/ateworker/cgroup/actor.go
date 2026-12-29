@@ -228,14 +228,9 @@ func parseBytes(raw []byte) (int64, error) {
 	return strconv.ParseInt(strings.TrimSpace(string(raw)), 10, 64)
 }
 
-// KillActorLeaf kills every process in the named leaf, including any they
-// forked, and waits until the leaf is empty or ctx is done. A missing leaf, or a
-// kernel without cgroup.kill, has nothing done.
-func KillActorLeaf(ctx context.Context, name string) error {
-	return KillLeafUnder(ctx, Root, name)
-}
-
-// KillLeafUnder is KillActorLeaf for a leaf under root rather than Root.
+// KillLeafUnder kills every process in the named leaf under root, including any
+// they forked, and waits until the leaf is empty or ctx is done. A missing leaf,
+// or a kernel without cgroup.kill, has nothing done.
 func KillLeafUnder(ctx context.Context, root, name string) error {
 	path, err := actorLeafPath(root, name)
 	if err != nil {

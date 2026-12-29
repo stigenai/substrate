@@ -39,10 +39,12 @@ type Document struct {
 	JWKS           json.RawMessage `json:"jwks"`
 }
 
+var ErrReadDocument = errors.New("cannot read inbound identity document")
+
 func ReadDocument(reader io.Reader) (*Document, error) {
 	raw, err := io.ReadAll(io.LimitReader(reader, MaxDocumentSize+1))
 	if err != nil {
-		return nil, errors.New("cannot read inbound identity document")
+		return nil, ErrReadDocument
 	}
 	return ParseDocument(raw)
 }

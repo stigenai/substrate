@@ -176,27 +176,40 @@ func (r *systemInfoVolumeRefresher) loadInbound(ctx context.Context, actorsDir s
 		return fmt.Errorf("while listing actors: %w", err)
 	}
 	for _, entry := range entries {
-		actor := &registeredActor{uid: entry.Name()}
-		paths, err := filepath.Glob(filepath.Join(actorsDir, entry.Name(), "system-info", "*", inboundidentity.FileName))
-		if err != nil {
-			return fmt.Errorf("while listing inbound identity documents: %w", err)
+		if !entry.IsDir() {
+			continue
 		}
-		for _, path := range paths {
-			file, err := os.Open(path)
-			if err != nil {
-				slog.WarnContext(ctx, "Failed to read inbound identity", slog.String("path", path), slog.Any("err", err))
+		actor := &registeredActor{uid: entry.Name()}
+		volumeDir := filepath.Join(actorsDir, entry.Name(), "system-info")
+		volumes, err := os.ReadDir(volumeDir)
+		if err != nil && !errors.Is(err, os.ErrNotExist) {
+			slog.WarnContext(ctx, "Failed to list inbound identity volumes", slog.String("path", volumeDir), slog.Any("err", err))
+		}
+		for _, volume := range volumes {
+			if !volume.IsDir() {
 				continue
 			}
-			// A trust bundle or actor metadata projection can use this path too.
+			root := filepath.Join(volumeDir, volume.Name())
+			path := filepath.Join(root, inboundidentity.FileName)
+			file, err := os.Open(path)
+			if err != nil {
+				if !errors.Is(err, os.ErrNotExist) {
+					slog.WarnContext(ctx, "Failed to read inbound identity", slog.String("path", path), slog.Any("err", err))
+				}
+				continue
+			}
 			doc, err := inboundidentity.ReadDocument(file)
 			file.Close()
+			if err == inboundidentity.ErrReadDocument {
+				slog.WarnContext(ctx, "Failed to read inbound identity", slog.String("path", path), slog.Any("err", err))
+			}
+			// A trust bundle or actor metadata projection can use this path too.
 			if err != nil || doc.ActorUID != actor.uid {
 				continue
 			}
-			root := filepath.Dir(path)
 			actor.ref = resources.ActorRef{Atespace: doc.Atespace, Name: doc.ActorName}
 			actor.volumes = append(actor.volumes, &systemInfoVolume{
-				Name: filepath.Base(root),
+				Name: volume.Name(),
 				Root: root,
 				Spec: &ateletpb.SystemInfoVolumeSource{DataSources: []*ateletpb.SystemInfoDataSource{{
 					InboundIdentity: &ateletpb.InboundIdentityDataSource{Profile: doc.Profile, ActivationId: doc.ActivationID},

@@ -319,6 +319,16 @@ func TestInboundIdentityReload(t *testing.T) {
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			actorsDir := t.TempDir()
+			for _, dir := range []string{"no-system-info", "no-document/system-info/trust"} {
+				if err := os.MkdirAll(filepath.Join(actorsDir, dir), 0o700); err != nil {
+					t.Fatal(err)
+				}
+			}
+			for _, path := range []string{"actor-root-file", "no-document/system-info/volume-root-file"} {
+				if err := os.WriteFile(filepath.Join(actorsDir, path), nil, 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
 			v := inboundVolume(filepath.Join(actorsDir, "actor-uid", "system-info", "inbound"), "activation-1")
 			if _, err := v.apply(map[string][]byte{inboundidentity.FileName: []byte(tt.file)}); err != nil {
 				t.Fatal(err)
@@ -327,8 +337,15 @@ func TestInboundIdentityReload(t *testing.T) {
 				return []byte(req.GetActor().GetAtespace() + "/" + req.GetActor().GetName() + "/" + req.GetActorUid() + "/" + req.GetActivationId()), nil
 			}}
 			r := newSystemInfoVolumeRefresher(nil, nil, withWorkerService(client))
+			var logs bytes.Buffer
+			previous := slog.Default()
+			t.Cleanup(func() { slog.SetDefault(previous) })
+			slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
 			if err := r.loadInbound(t.Context(), actorsDir); err != nil {
 				t.Fatal(err)
+			}
+			if logs.Len() != 0 {
+				t.Errorf("unexpected reload logs: %s", &logs)
 			}
 			if got := r.actors["actor-uid"] != nil; got != tt.adopt {
 				t.Errorf("actor registered = %v, want %v", got, tt.adopt)
@@ -353,8 +370,8 @@ func TestInboundIdentityReloadIOErrors(t *testing.T) {
 		directory bool
 		message   string
 	}{
-		{"broken/system-info", false, "Failed to list inbound identity volumes"},
-		{filepath.Join("broken", "system-info", "inbound", inboundidentity.FileName), true, "Failed to read inbound identity"},
+		{"00-broken/system-info", false, "Failed to list inbound identity volumes"},
+		{filepath.Join("00-broken", "system-info", "inbound", inboundidentity.FileName), true, "Failed to read inbound identity"},
 	} {
 		t.Run(tt.message, func(t *testing.T) {
 			actorsDir := t.TempDir()

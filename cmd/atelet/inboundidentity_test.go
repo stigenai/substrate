@@ -366,24 +366,31 @@ func TestInboundIdentityReload(t *testing.T) {
 
 func TestInboundIdentityReloadIOErrors(t *testing.T) {
 	for _, tt := range []struct {
-		path      string
-		directory bool
-		message   string
+		name    string
+		path    string
+		mode    os.FileMode
+		message string
 	}{
-		{"00-broken/system-info", false, "Failed to list inbound identity volumes"},
-		{filepath.Join("00-broken", "system-info", "inbound", inboundidentity.FileName), true, "Failed to read inbound identity"},
+		{"list", "system-info", 0, "Failed to list inbound identity volumes"},
+		{"read", filepath.Join("system-info", "inbound", inboundidentity.FileName), os.ModeDir, "Failed to read inbound identity"},
+		{"open", filepath.Join("system-info", "inbound", inboundidentity.FileName), os.ModeSymlink, "Failed to read inbound identity"},
 	} {
-		t.Run(tt.message, func(t *testing.T) {
+		t.Run(tt.name, func(t *testing.T) {
 			actorsDir := t.TempDir()
-			path := filepath.Join(actorsDir, tt.path)
-			if tt.directory {
+			path := filepath.Join(actorsDir, "00-broken", tt.path)
+			if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			switch tt.mode {
+			case os.ModeDir:
 				if err := os.MkdirAll(path, 0o700); err != nil {
 					t.Fatal(err)
 				}
-			} else {
-				if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+			case os.ModeSymlink:
+				if err := os.Symlink(filepath.Base(path), path); err != nil {
 					t.Fatal(err)
 				}
+			default:
 				if err := os.WriteFile(path, nil, 0o600); err != nil {
 					t.Fatal(err)
 				}

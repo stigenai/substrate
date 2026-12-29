@@ -240,6 +240,10 @@ func TestSuspendActor_MarkedSuspending_SnapshotURI(t *testing.T) {
 // the same shape, so the retry's mode may differ from the first attempt's.
 func TestSuspendActor_MarkedSuspending_ReentryKeepsPersistedSnapshotLocation(t *testing.T) {
 	const firstAttempt = "gs://bucket/root/atespaces/team-a/actors/actor-uid/snapshots/first-attempt"
+	const originalTemplateUID = "original-template"
+	const rootfs = ateapi.SnapshotFidelity_SNAPSHOT_FIDELITY_ROOTFS
+	const memory = ateapi.SnapshotFidelity_SNAPSHOT_FIDELITY_MEMORY
+	const volumes = ateapi.SnapshotFidelity_SNAPSHOT_FIDELITY_VOLUMES
 	pending := ateapi.SnapshotStorageState_SNAPSHOT_STORAGE_STATE_PENDING
 	completed := ateapi.SnapshotStorageState_SNAPSHOT_STORAGE_STATE_COMPLETED
 
@@ -250,16 +254,36 @@ func TestSuspendActor_MarkedSuspending_ReentryKeepsPersistedSnapshotLocation(t *
 		wantLocality   string
 		wantDurable    ateapi.SnapshotStorageState
 		wantNode       string
+		recorded       ateapi.SnapshotFidelity
+		preferred      ateapi.SnapshotFidelity
 	}{
-		{"sync", suspendSync, ateletpb.UploadMode_UPLOAD_MODE_IMMEDIATE, "", completed, ""},
-		{"async", suspendAsync, ateletpb.UploadMode_UPLOAD_MODE_DEFERRED, "node-1", pending, "node-1"},
+		{"sync/rootfs", suspendSync, ateletpb.UploadMode_UPLOAD_MODE_IMMEDIATE, "", completed, "", rootfs, memory},
+		{"async/rootfs", suspendAsync, ateletpb.UploadMode_UPLOAD_MODE_DEFERRED, "node-1", pending, "node-1", rootfs, memory},
+		{"sync/memory", suspendSync, ateletpb.UploadMode_UPLOAD_MODE_IMMEDIATE, "", completed, "", memory, rootfs},
+		{"async/volumes", suspendAsync, ateletpb.UploadMode_UPLOAD_MODE_DEFERRED, "node-1", pending, "node-1", volumes, rootfs},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			ctx := context.Background()
 			persistence := newTestPersistence(t)
-			seedSuspendTemplate(t, ctx, persistence, &ateapi.SnapshotConfig{StorageLocation: testStorageLocation})
+			seedSuspendTemplate(t, ctx, persistence, &ateapi.SnapshotConfig{
+				StorageLocation:   testStorageLocation,
+				PreferredFidelity: tt.preferred,
+			})
 			w, atelet := newWireCaptureWorkflow(t, persistence)
+			inst, reader := newTestInstruments(t)
+			w.instruments = inst
+			committed := &ateletpb.Snapshot{
+				SnapshotUuid: "first-attempt",
+				Generation:   1,
+				Fidelity:     fidelityToAtelet(tt.recorded),
+				Object:       &ateletpb.ObjectStorage{SnapshotUri: firstAttempt},
+			}
+			report := &ateletpb.SnapshotReport{Snapshot: committed}
+			atelet.checkpointState = &ateletpb.ActorSnapshotState{LatestDurable: report}
+			if tt.mode == suspendAsync {
+				atelet.checkpointState = &ateletpb.ActorSnapshotState{LatestLocal: report}
+			}
 			actorRef := resources.ActorRef{Atespace: "team-a", Name: "actor-1"}
 			storetest.MustCreateActor(t, ctx, persistence, &ateapi.Actor{
 				Metadata:      &ateapi.ResourceMetadata{Atespace: actorRef.Atespace, Name: actorRef.Name},
@@ -270,7 +294,7 @@ func TestSuspendActor_MarkedSuspending_ReentryKeepsPersistedSnapshotLocation(t *
 					WorkerAssignment:       wireTestAssignment(),
 					LastAssignedGeneration: 1,
 					Snapshots: []*ateapi.Snapshot{
-						newDurableSnapshot(1, ateapi.SnapshotOwner_SNAPSHOT_OWNER_ACTOR, ateapi.SnapshotFidelity_SNAPSHOT_FIDELITY_MEMORY, "", "first-attempt", firstAttempt, pending),
+						newDurableSnapshot(1, ateapi.SnapshotOwner_SNAPSHOT_OWNER_ACTOR, tt.recorded, originalTemplateUID, "first-attempt", firstAttempt, pending),
 					},
 				},
 			})
@@ -279,9 +303,10 @@ func TestSuspendActor_MarkedSuspending_ReentryKeepsPersistedSnapshotLocation(t *
 				t.Fatalf("SuspendActor: %v", err)
 			}
 			req := atelet.checkpointRequest()
-			if got := req.GetSnapshot().GetObject().GetSnapshotUri(); got != firstAttempt {
-				t.Errorf("CheckpointRequest.Snapshot.Object.SnapshotUri = %q, want the first attempt's location", got)
+			if !proto.Equal(req.GetSnapshot(), committed) {
+				t.Errorf("CheckpointRequest.Snapshot = %v, want %v", req.GetSnapshot(), committed)
 			}
+			assertLifecycleFidelity(t, reader, ateattr.SnapshotFidelityValue(committed.GetFidelity()))
 			if got := req.GetUploadConfig().GetMode(); got != tt.wantUploadMode {
 				t.Errorf("CheckpointRequest.UploadConfig.Mode = %v, want %v", got, tt.wantUploadMode)
 			}
@@ -289,6 +314,14 @@ func TestSuspendActor_MarkedSuspending_ReentryKeepsPersistedSnapshotLocation(t *
 				t.Errorf("last_assigned_generation = %d, want 1 (no new snapshot minted on re-entry)", got)
 			}
 			gotSnap := snapshotAtLatestGeneration(suspended.GetStatus())
+			if got := suspended.GetStatus().GetState(); got != ateapi.ActorState_ACTOR_STATE_SUSPENDED {
+				t.Errorf("Actor state = %v, want SUSPENDED", got)
+			}
+			if len(suspended.GetStatus().GetSnapshots()) != 1 || gotSnap.GetUuid() != committed.GetSnapshotUuid() ||
+				gotSnap.GetGeneration() != committed.GetGeneration() || gotSnap.GetFidelity() != tt.recorded ||
+				gotSnap.GetActorTemplateUid() != originalTemplateUID {
+				t.Errorf("Unexpected snapshot record: %v", gotSnap)
+			}
 			if got := gotSnap.GetDurableSnapshot().GetObject().GetSnapshotUri(); got != firstAttempt {
 				t.Errorf("committed durable snapshot URI = %q, want the first attempt's location", got)
 			}

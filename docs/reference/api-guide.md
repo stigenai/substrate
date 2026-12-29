@@ -135,7 +135,7 @@ A `microvm` entry in `sandboxClasses` can give its actors a device node from a f
 
 For each name, the microVM worker adds the node to the OCI spec it sends to the kata agent. It also adds a device cgroup rule that allows the node. The agent creates the node in the container's `/dev` in the guest. The guest kernel serves the device, so the actor gets no host device. The API server refuses `guestDevices` on a `gvisor` entry.
 
-The node alone does not let an actor mount. The container must also ask for `SYS_ADMIN` in [`securityContext.capabilities`](#container-capabilities-securitycontextcapabilities). To send only these actors to the pool, put a label on the `WorkerPool` and match it with the template's `workerSelector`:
+The node alone does not let an actor mount. Admission rejects `SYS_ADMIN`, so mount from a process in a new user and mount namespace. If the actor runs as root (UID 0), its container must also add `SETFCAP` in [`securityContext.capabilities`](#container-capabilities-securitycontextcapabilities). A non-root actor does not need `SETFCAP`. To send only these actors to the pool, put a label on the `WorkerPool` and match it with the template's `workerSelector`:
 
 ```yaml
 kind: WorkerPool

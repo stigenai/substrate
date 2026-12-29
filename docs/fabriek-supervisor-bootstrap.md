@@ -31,9 +31,12 @@ to RESUMING under its existing lifecycle lease. It contains `activationId`,
 
 A retried RESUMING operation keeps the same identity only while the
 current template matches it. If the template does not match, the actor becomes
-CRASHED before ate-api attaches a volume or calls atelet. Use `RevertActor` to
-recover the actor, then resume it. A subsequent activation receives a new UUID
-even on the same worker. Missing or mismatched identity denies issuance. Public status never contains the JWT. Actor records
+CRASHED before ate-api attaches a volume or calls atelet. To recover an actor
+that has a snapshot of its own, call `RevertActor` and then `ResumeActor`. An
+actor that has only the golden snapshot of a deleted template cannot resume.
+
+A subsequent activation receives a new UUID even on the same worker. Missing or
+mismatched identity denies issuance. Public status never contains the JWT. Actor records
 already persist as protobuf blobs, so this additive field needs no SQL migration.
 
 ## Restricted issuance

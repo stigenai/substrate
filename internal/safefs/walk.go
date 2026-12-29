@@ -35,6 +35,10 @@ const (
 	// ponytail: entries below the limit are not visited. To visit them, close
 	// each parent before the descent and open it again after it.
 	maxWalkDepth = 256
+	// maxHeldNames bounds the names that all open directories remember.
+	// ponytail: above the limit, Walk can visit a repeated name again. To
+	// stop that, walk in name order as WalkSorted does.
+	maxHeldNames = 32768
 )
 
 // WalkFunc is called for each entry that Walk visits. dir is a root for the
@@ -60,6 +64,21 @@ type walker struct {
 	fn      WalkFunc
 	start   string
 	skipped SkippedError
+	// held is the number of names that all open directories remember.
+	held int
+}
+
+// first reports whether name is not in seen, and adds it. It adds no name
+// when the walk holds maxHeldNames names.
+func (w *walker) first(seen map[string]struct{}, name string) bool {
+	if _, ok := seen[name]; ok {
+		return false
+	}
+	if w.held < maxHeldNames {
+		seen[name] = struct{}{}
+		w.held++
+	}
+	return true
 }
 
 func (w *walker) record(path string, err error) error {
@@ -79,10 +98,14 @@ func (w *walker) record(path string, err error) error {
 // Walk opens each directory relative to its parent with O_DIRECTORY and
 // O_NOFOLLOW, and only if it is the same inode that
 // Lstat reported. An entry that was replaced since then, by a symlink, a FIFO
-// or another file, is skipped. Walk follows no symlink below dir, so it visits
-// each path one time. Walk reads each directory in batches of 64 names, so a
-// directory with many entries does not take much memory. Walk skips an entry
-// that is gone.
+// or another file, is skipped. Walk follows no symlink below dir. Walk reads
+// each directory in batches of 64 names, so a directory with many entries does
+// not take much memory. Walk skips an entry that is gone.
+//
+// Walk calls fn at most one time for each name in a directory, also when the
+// directory stream repeats the name. It does not visit an entry that is gone
+// and then comes back. Walk remembers at most 32768 names in the open
+// directories. Above that limit, it can visit a repeated name again.
 //
 // A path longer than 4096 bytes is an error. Walk calls fn for a directory that
 // is 256 levels below the start entry, but does not open it. That is also an
@@ -142,9 +165,14 @@ func (w *walker) walk(dir *os.Root, parent *os.File, name, path string, depth in
 	}
 	defer f.Close()
 	defer child.Close()
+	seen := map[string]struct{}{}
+	defer func() { w.held -= len(seen) }()
 	for {
 		names, err := f.Readdirnames(walkBatch)
 		for _, n := range names {
+			if !w.first(seen, n) {
+				continue
+			}
 			if err := w.walk(child, f, n, filepath.Join(path, n), depth+1); err != nil {
 				// SkipDir from a file skips the rest of its directory.
 				if errors.Is(err, fs.SkipDir) {

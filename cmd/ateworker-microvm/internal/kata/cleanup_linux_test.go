@@ -18,6 +18,8 @@ package kata
 
 import (
 	"context"
+	"fmt"
+	"net"
 	"os"
 	"path/filepath"
 	"strings"
@@ -28,6 +30,33 @@ import (
 	"go.ate.dev/substrate/internal/nodepath"
 	"go.ate.dev/substrate/internal/roottest"
 )
+
+func TestMountinfoOpenFailure(t *testing.T) {
+	roottest.Require(t, "bind mounts")
+	path := t.TempDir()
+	socket := filepath.Join(path, "s")
+	listener, err := net.Listen("unix", socket)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = listener.Close() })
+
+	mountinfo := fmt.Sprintf("/proc/%d/mountinfo", os.Getpid())
+	if err := unix.Mount(socket, mountinfo, "", unix.MS_BIND, ""); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := unix.Unmount(mountinfo, unix.MNT_DETACH); err != nil {
+			t.Error(err)
+		}
+	})
+
+	sandbox := t.TempDir()
+	removeSandboxDirs(context.Background(), []string{sandbox})
+	if _, err := os.Lstat(sandbox); err != nil {
+		t.Fatalf("sandbox must stay when mountinfo cannot open: %v", err)
+	}
+}
 
 func TestIsSandboxProcess(t *testing.T) {
 	const id = "0e16c0fa-5c06-4b48-8742-4068635c08c1"

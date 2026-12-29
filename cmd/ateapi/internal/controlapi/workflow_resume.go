@@ -303,6 +303,17 @@ func (w *ActorWorkflow) ensureWorkerAssigned(ctx context.Context, actorRef resou
 		if err != nil {
 			return nil, nil, err
 		}
+		// An earlier attempt recorded the activation, and the template can have
+		// been made again since.
+		if activation := actor.GetStatus().GetSupervisorActivation(); activation != nil {
+			matches, err := supervisorbootstrap.Matches(actorTemplate, activation)
+			if err != nil {
+				return nil, nil, apierror.FailedPrecondition("ActorTemplate is not a valid protected supervisor: %v", err)
+			}
+			if !matches {
+				return nil, nil, crashActorAndFail(ctx, w.store, actorRef, ateattr.OperationResume, crashMessageSupervisorTemplateChanged)
+			}
+		}
 		markSkipped(ctx, "actor already RESUMING with a valid worker assignment")
 		return actor, worker, nil
 	case ateapi.ActorState_ACTOR_STATE_SUSPENDED:

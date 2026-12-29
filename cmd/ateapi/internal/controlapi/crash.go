@@ -40,6 +40,7 @@ const (
 	crashMessageDurableSnapshotMissing      = "actor has no durable snapshot"
 	crashMessageSnapshotStateConflict       = "atelet's snapshot state conflicts with the actor's record"
 	crashMessageSnapshotCapabilitiesInvalid = "atelet returned invalid snapshot capabilities"
+	crashMessageSupervisorTemplateChanged   = "actor template no longer matches the recorded supervisor activation"
 	crashMessageWorkerDraining              = "assigned worker is draining"
 	crashMessageWorkerIneligible            = "assigned worker no longer satisfies the actor's placement constraints"
 	crashMessageWorkerPodGone               = "worker pod went away while hosting the actor"

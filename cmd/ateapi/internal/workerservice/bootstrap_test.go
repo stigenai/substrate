@@ -203,3 +203,24 @@ func TestMintSupervisorBootstrapDenied(t *testing.T) {
 		}
 	})
 }
+
+// The denial is the same for each cause, so only the logged reason tells an
+// operator which one applies.
+func TestBootstrapTemplateMatchesReason(t *testing.T) {
+	cases := map[string]struct {
+		mutate func(*ateapi.ActorTemplate)
+		want   string
+	}{
+		"invalid": {func(tmpl *ateapi.ActorTemplate) { tmpl.Containers = nil }, "template is not a protected supervisor"},
+		"changed": {func(tmpl *ateapi.ActorTemplate) { tmpl.Metadata.Uid = activationID }, "template differs from the recorded activation"},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			s, st, _, ctx := bootstrapFixture(t)
+			tc.mutate(st.template)
+			if err := s.bootstrapTemplateMatches(ctx, st.actor); err == nil || err.Error() != tc.want {
+				t.Fatalf("bootstrapTemplateMatches() = %v, want %q", err, tc.want)
+			}
+		})
+	}
+}

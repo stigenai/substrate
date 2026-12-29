@@ -67,6 +67,18 @@ func Describe(t *ateapi.ActorTemplate) (*ateapi.SupervisorActivation, error) {
 	return &ateapi.SupervisorActivation{Profile: Profile, TemplateUid: t.GetMetadata().GetUid(), TemplateDigest: fmt.Sprintf("sha256:%x", sha256.Sum256(raw)), ImageDigest: image, LaunchDigest: launch}, nil
 }
 
+// Matches reports whether activation still describes t. It ignores the
+// activation and worker IDs. An ordinary template and a nil activation do not
+// match.
+func Matches(t *ateapi.ActorTemplate, activation *ateapi.SupervisorActivation) (bool, error) {
+	expected, err := Describe(t)
+	if err != nil || expected == nil {
+		return false, err
+	}
+	expected.ActivationId, expected.WorkerUid = activation.GetActivationId(), activation.GetWorkerUid()
+	return proto.Equal(expected, activation), nil
+}
+
 func projection(t *ateapi.ActorTemplate) (*ateapi.Volume, error) {
 	var selected *ateapi.Volume
 	for _, v := range t.GetVolumes() {

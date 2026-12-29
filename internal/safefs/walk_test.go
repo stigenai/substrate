@@ -128,6 +128,44 @@ func TestWalk(t *testing.T) {
 			want:   []string{"sibling", "sibling/f", "victim"},
 		},
 		{
+			name: "child of an open parent replaced by a symlink",
+			setup: func(t *testing.T, root, _ string) {
+				mustWrite(t, filepath.Join(root, "victim", "f"))
+			},
+			onEntry: func(t *testing.T, root, outside, rel string) error {
+				if rel == "victim" {
+					swapWithSymlink(t, filepath.Join(root, rel), outside)
+				}
+				return nil
+			},
+			want: []string{"", "victim"},
+		},
+		{
+			name: "files of an open parent replaced",
+			setup: func(t *testing.T, root, _ string) {
+				for i := range 3 * walkBatch {
+					mustWrite(t, filepath.Join(root, fmt.Sprint(i)))
+				}
+			},
+			onEntry: func(t *testing.T, root, _, rel string) error {
+				if rel != "" {
+					p := filepath.Join(root, rel)
+					if err := os.Remove(p); err != nil {
+						t.Fatal(err)
+					}
+					mustWrite(t, p)
+				}
+				return nil
+			},
+			want: func() []string {
+				w := []string{""}
+				for i := range 3 * walkBatch {
+					w = append(w, fmt.Sprint(i))
+				}
+				return w
+			}(),
+		},
+		{
 			name: "swap for a FIFO",
 			setup: func(t *testing.T, root, _ string) {
 				mustWrite(t, filepath.Join(root, "victim", "f"))
@@ -300,8 +338,8 @@ func TestWalk(t *testing.T) {
 				}
 				return nil
 			}
-			// Start at each swap target to avoid changes to an active
-			// directory stream in its parent.
+			// A row with starts begins at each swap target, so Walk opens
+			// no parent stream during the swap.
 			starts := tc.starts
 			if starts == nil {
 				starts = []string{"."}

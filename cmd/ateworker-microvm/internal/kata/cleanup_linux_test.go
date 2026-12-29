@@ -102,11 +102,16 @@ func TestRemoveSandboxDirsMounts(t *testing.T) {
 	roottest.Require(t, "bind mounts")
 	for _, tc := range []struct {
 		name, mountpoint string
-		wantDir          bool
+		cover, wantDir   bool
 	}{
-		{"detached", "vol", false},
-		// mountinfo escapes the space, so the unmount fails.
-		{"not detached", "my vol", true},
+		{name: "detached", mountpoint: "vol"},
+		{name: "space", mountpoint: "my vol"},
+		{name: "tab", mountpoint: "my\tvol"},
+		{name: "newline", mountpoint: "my\nvol"},
+		{name: "backslash", mountpoint: "my\\040vol"},
+		{name: "unescaped white space", mountpoint: "my\u00a0\rvol"},
+		// The mount over a hides the deeper mount point, so its unmount fails.
+		{name: "not detached", mountpoint: "vol", cover: true, wantDir: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			src := t.TempDir()
@@ -115,7 +120,8 @@ func TestRemoveSandboxDirsMounts(t *testing.T) {
 				t.Fatal(err)
 			}
 			path := filepath.Join(t.TempDir(), "sandbox")
-			mp := filepath.Join(path, "shared", tc.mountpoint)
+			parent := filepath.Join(path, "shared", "a")
+			mp := filepath.Join(parent, tc.mountpoint)
 			if err := os.MkdirAll(mp, 0o755); err != nil {
 				t.Fatal(err)
 			}
@@ -123,6 +129,13 @@ func TestRemoveSandboxDirsMounts(t *testing.T) {
 				t.Fatal(err)
 			}
 			t.Cleanup(func() { _ = unix.Unmount(mp, unix.MNT_DETACH) })
+			if tc.cover {
+				if err := unix.Mount(t.TempDir(), parent, "", unix.MS_BIND, ""); err != nil {
+					t.Fatal(err)
+				}
+				// Cleanups run last first, so the cover comes off before mp.
+				t.Cleanup(func() { _ = unix.Unmount(parent, unix.MNT_DETACH) })
+			}
 			removeSandboxDirs(context.Background(), []string{path})
 			if _, err := os.Stat(keep); err != nil {
 				t.Errorf("bind source: %v", err)

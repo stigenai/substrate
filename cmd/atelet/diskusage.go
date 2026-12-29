@@ -15,7 +15,6 @@
 package main
 
 import (
-	"bufio"
 	"context"
 	"errors"
 	"fmt"
@@ -24,7 +23,6 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"sync/atomic"
 	"syscall"
@@ -34,6 +32,7 @@ import (
 
 	"go.ate.dev/substrate/cmd/atelet/internal/sparsefile"
 	"go.ate.dev/substrate/internal/ateattr"
+	"go.ate.dev/substrate/internal/mountinfo"
 	"go.ate.dev/substrate/internal/nodepath"
 	"go.ate.dev/substrate/internal/safefs"
 )
@@ -220,35 +219,15 @@ func mountPoints(mountinfo, root string) (map[string]bool, error) {
 // parseMountPoints reads mountinfo text and returns the mount points below
 // root. root itself is not in the set.
 func parseMountPoints(r io.Reader, root string) (map[string]bool, error) {
+	mps, err := mountinfo.MountPoints(r)
+	if err != nil {
+		return nil, err
+	}
 	mounts := map[string]bool{}
-	sc := bufio.NewScanner(r)
-	sc.Buffer(nil, 1<<20)
-	for sc.Scan() {
-		fields := strings.Fields(sc.Text())
-		if len(fields) < 5 {
-			continue
-		}
-		mp := unescapeMountPath(fields[4])
+	for _, mp := range mps {
 		if strings.HasPrefix(mp, root+"/") {
 			mounts[mp] = true
 		}
 	}
-	return mounts, sc.Err()
-}
-
-// unescapeMountPath decodes the octal escapes (\040, \011, \012, \134) that
-// the kernel writes in mountinfo paths.
-func unescapeMountPath(s string) string {
-	var b strings.Builder
-	for i := 0; i < len(s); i++ {
-		if s[i] == '\\' && i+4 <= len(s) {
-			if n, err := strconv.ParseUint(s[i+1:i+4], 8, 8); err == nil {
-				b.WriteByte(byte(n))
-				i += 3
-				continue
-			}
-		}
-		b.WriteByte(s[i])
-	}
-	return b.String()
+	return mounts, nil
 }

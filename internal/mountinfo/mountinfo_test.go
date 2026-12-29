@@ -38,6 +38,7 @@ func TestMountPoints(t *testing.T) {
 		{"short escape", line(`/r/a\12`), []string{`/r/a\12`}},
 		{"not octal", line(`/r/a\999`), []string{`/r/a\999`}},
 		{"more than one byte", line(`/r/a\777`), []string{`/r/a\777`}},
+		{"long line", line("/r/" + strings.Repeat("a", 1<<17)), []string{"/r/" + strings.Repeat("a", 1<<17)}},
 		{"fewer than five fields", "36 35 98:0 /\n", nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

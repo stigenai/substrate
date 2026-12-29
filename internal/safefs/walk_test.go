@@ -288,6 +288,9 @@ func TestWalk(t *testing.T) {
 				if rel == "." {
 					rel = ""
 				}
+				if slices.Contains(got, rel) {
+					t.Fatalf("visited %q more than once", rel)
+				}
 				got = append(got, rel)
 				if tc.onEntry != nil {
 					return tc.onEntry(t, root, outside, rel)
@@ -308,9 +311,6 @@ func TestWalk(t *testing.T) {
 				}
 			}
 			for i, p := range got {
-				if slices.Contains(got[:i], p) {
-					t.Errorf("visited %q more than once", p)
-				}
 				if p != "" && !slices.Contains(got[:i], filepath.Dir(p)) && filepath.Dir(p) != "." {
 					t.Errorf("visited %q before its parent", p)
 				}
@@ -376,8 +376,13 @@ func TestWalkChmodConfined(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer r.Close()
+	var swapped bool
 	err = Walk(r, ".", func(dir *os.Root, name, path string, info fs.FileInfo) error {
 		if name == "victim" {
+			if swapped {
+				t.Fatal("visited victim more than once")
+			}
+			swapped = true
 			swapWithSymlink(t, path, outside)
 			// Root.Chmod follows a symlink only inside the root.
 			if err := dir.Chmod(name, 0o700); err == nil {

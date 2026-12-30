@@ -263,6 +263,10 @@ func TestSupervisorSuspendFidelity(t *testing.T) {
 			a.Status.SupervisorActivation = activation(oldUID)
 			seedRetry(t, a, tmpl, oldUID)
 		}},
+		"memory retry after template replacement": {mode: suspendSync, want: volumes, seed: func(t *testing.T, a *ateapi.Actor, tmpl *ateapi.ActorTemplate) {
+			seedRetry(t, a, tmpl, "00000000-0000-4000-8000-000000000000")
+			a.Status.Snapshots[0].Fidelity = ateapi.SnapshotFidelity_SNAPSHOT_FIDELITY_MEMORY
+		}},
 		// A release without the rule recorded ROOTFS, then refused the Checkpoint.
 		"retry of a suspend recorded as rootfs": {mode: suspendSync, want: volumes, seed: seedCurrentRetry},
 		"retry whose write fails":               {mode: suspendSync, failWrite: true, seed: seedCurrentRetry},

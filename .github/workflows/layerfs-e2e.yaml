@@ -112,7 +112,7 @@ jobs:
       env:
         E2E_SANDBOX_CLASS: microvm
         E2E_JUNIT_FILE: ${{ github.workspace }}/_artifacts/e2e-layerfs.xml
-      run: hack/run-e2e-kind.sh ./internal/e2e/manual/layerfs/... -v -run TestLayerFS -args --no-color
+      run: hack/run-e2e-kind.sh ./internal/e2e/manual/layerfs/... -v -run TestLayerFS -args --no-color --preview=
     - name: Dump diagnostics on failure
       if: failure()
       run: |

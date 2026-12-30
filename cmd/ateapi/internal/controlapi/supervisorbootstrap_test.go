@@ -237,6 +237,7 @@ func TestSupervisorSuspendFidelity(t *testing.T) {
 		// seed changes the running actor before the suspend.
 		seed func(*testing.T, *ateapi.Actor, *ateapi.ActorTemplate)
 		want ateapi.SnapshotFidelity
+		wantRestore ateapi.SnapshotFidelity
 		// failWrite makes each actor update of the suspend fail.
 		failWrite bool
 	}{
@@ -249,6 +250,14 @@ func TestSupervisorSuspendFidelity(t *testing.T) {
 			a.Status.SupervisorActivation = activation(tmpl.GetMetadata().GetUid())
 		}},
 		// A release without the rule recorded ROOTFS, then refused the Checkpoint.
+		"retry after template replacement": {mode: suspendSync, want: rootfs, wantRestore: volumes, seed: func(t *testing.T, a *ateapi.Actor, tmpl *ateapi.ActorTemplate) {
+			const oldUID = "00000000-0000-4000-8000-000000000000"
+			a.Status.SupervisorActivation = activation(oldUID)
+			a.Status.State = ateapi.ActorState_ACTOR_STATE_SUSPENDING
+			a.Status.LastAssignedGeneration = 1
+			uri := mustActorSnapshotURI(t, tmpl, a, "snap-1")
+			a.Status.Snapshots = []*ateapi.Snapshot{newDurableSnapshot(1, ateapi.SnapshotOwner_SNAPSHOT_OWNER_ACTOR, rootfs, oldUID, uri.Name(), uri.String(), ateapi.SnapshotStorageState_SNAPSHOT_STORAGE_STATE_PENDING)}
+		}},
 		"retry of a suspend recorded as rootfs": {mode: suspendSync, want: volumes, seed: func(t *testing.T, a *ateapi.Actor, tmpl *ateapi.ActorTemplate) {
 			a.Status.State = ateapi.ActorState_ACTOR_STATE_SUSPENDING
 			a.Status.LastAssignedGeneration = 1
@@ -305,8 +314,12 @@ func TestSupervisorSuspendFidelity(t *testing.T) {
 				t.Fatalf("ensureAteletRestored: %v", err)
 			}
 			restore, _ := atelet.requests()
-			if got := restore.GetSnapshot().GetFidelity(); got != fidelityToAtelet(tc.want) {
-				t.Errorf("Restore fidelity = %v, want %v", got, tc.want)
+			wantRestore := tc.want
+			if tc.wantRestore != 0 {
+				wantRestore = tc.wantRestore
+			}
+			if got := restore.GetSnapshot().GetFidelity(); got != fidelityToAtelet(wantRestore) {
+				t.Errorf("Restore fidelity = %v, want %v", got, wantRestore)
 			}
 		})
 	}

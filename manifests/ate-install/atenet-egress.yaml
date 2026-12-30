@@ -363,10 +363,11 @@ data:
         # until the actor's own timeout fires. Giving up quickly is the only way
         # out: on timeout the module is skipped, no chain matches, and the
         # connection is closed. The cost is paid only by connections
-        # that send nothing; a client that speaks is classified immediately. One
-        # second is far longer than a local actor needs to emit a ClientHello,
-        # and short enough to stay well inside the probe timeouts.
-        listener_filters_timeout: 1s
+        # that send nothing; a client that speaks is classified immediately. Five
+        # seconds gives a busy sandbox time to emit its ClientHello after atunnel
+        # opens the CONNECT stream, while closing silent connections well before
+        # Envoy's 15s default.
+        listener_filters_timeout: 5s
         continue_on_listener_filters_timeout: true
         # Logs connections that matched no chain (NR). A "denied" chain is a
         # policy denial; an empty one is a timeout.

@@ -23,6 +23,36 @@ import (
 	"time"
 )
 
+// KillLeafUnder cannot kill a leaf without cgroup.kill. It returns nil only if
+// the leaf is empty or gone.
+func TestKillLeafUnderWithoutCgroupKill(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		events  string // empty: no leaf
+		wantErr bool
+	}{
+		{name: "populated", events: "populated 1\n", wantErr: true},
+		{name: "empty", events: "populated 0\n"},
+		{name: "missing leaf"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := t.TempDir()
+			if tc.events != "" {
+				leaf := filepath.Join(root, "actor")
+				if err := os.Mkdir(leaf, 0o755); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(filepath.Join(leaf, "cgroup.events"), []byte(tc.events), 0o644); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := KillLeafUnder(t.Context(), root, "actor"); (err != nil) != tc.wantErr {
+				t.Errorf("KillLeafUnder = %v, want error %v", err, tc.wantErr)
+			}
+		})
+	}
+}
+
 func TestCPUMax(t *testing.T) {
 	for _, tc := range []struct {
 		milli int64

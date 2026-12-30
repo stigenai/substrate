@@ -87,6 +87,7 @@ func TestCleanupSandboxState(t *testing.T) {
 		wantErr error // nil when the dirs must go
 	}{
 		{name: "failed kill", leaf: failedKillLeaf, wantErr: os.ErrNotExist},
+		{name: "no cgroup.kill", leaf: map[string]string{"cgroup.events": "populated 1\n"}, wantErr: os.ErrNotExist},
 		{name: "kill deadline", leaf: busyLeaf, wantErr: context.DeadlineExceeded},
 		{name: "empty leaf", leaf: emptyLeaf},
 		{name: "missing leaf"},

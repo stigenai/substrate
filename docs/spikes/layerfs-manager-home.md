@@ -183,8 +183,10 @@ What a mount needs, on the micro-VM path that works today:
 1. Substrate: a WorkerPool with `sandboxClass: microvm` and
    `guestDevices: [fuse]`. This is fork-only (stigenai/substrate `main`, not upstream).
 2. AX: a Task field that selects that pool (bead `substrate-any`).
-3. AX: `SYS_ADMIN`, `SETUID` and `SETGID` in `spec.capabilities`
-   (`FACTORY_AX_CAPABILITIES`).
+3. AX: `SETFCAP`, `SETUID` and `SETGID` in `spec.capabilities`
+   (`FACTORY_AX_CAPABILITIES`). Substrate rejects
+   `SYS_ADMIN`, so the task must mount from a child user and mount namespace,
+   as `internal/e2e/manual/layerfs/run.py` does.
 4. claude-factory: run the manager as `sandboxClass: microvm`. Start
    `layerfs-daemon`, mount the home, commit on a timer, and copy the Store
    off the node. None of this exists.

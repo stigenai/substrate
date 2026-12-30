@@ -41,6 +41,83 @@ func TestWalkPreservesFirstError(t *testing.T) {
 	}
 }
 
+func TestWalkerFirst(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		held     int
+		seen     []string
+		want     []bool
+		wantHeld int
+	}{
+		{name: "below the limit", held: maxHeldNames - 1, want: []bool{true, false}, wantHeld: maxHeldNames},
+		{name: "at the limit", held: maxHeldNames, want: []bool{true, true}, wantHeld: maxHeldNames},
+		{name: "known name at the limit", held: maxHeldNames, seen: []string{"a"}, want: []bool{false}, wantHeld: maxHeldNames},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			w := walker{held: tc.held}
+			seen := map[string]struct{}{}
+			for _, n := range tc.seen {
+				seen[n] = struct{}{}
+			}
+			var got []bool
+			for range tc.want {
+				got = append(got, w.first(seen, "a"))
+			}
+			if !slices.Equal(got, tc.want) || w.held != tc.wantHeld {
+				t.Fatalf("got %v and held %d, want %v and %d", got, w.held, tc.want, tc.wantHeld)
+			}
+		})
+	}
+}
+
+func TestWalkReleasesNames(t *testing.T) {
+	boom := errors.New("boom")
+	for _, tc := range []struct {
+		name string
+		// atFile is the result of fn at each file.
+		atFile error
+		want   error
+	}{
+		{name: "full walk"},
+		{name: "SkipDir from a file", atFile: fs.SkipDir},
+		{name: "fn error", atFile: boom, want: boom},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := t.TempDir()
+			mustWrite(t, filepath.Join(root, "a", "f"))
+			mustWrite(t, filepath.Join(root, "b", "f"))
+			r, err := os.OpenRoot(root)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer r.Close()
+			d, err := r.Open(".")
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer d.Close()
+			var files int
+			w := walker{start: r.Name()}
+			w.fn = func(_ *os.Root, _, _ string, info fs.FileInfo) error {
+				if info.IsDir() {
+					return nil
+				}
+				files++
+				if w.held == 0 {
+					t.Error("held = 0 at a file")
+				}
+				return tc.atFile
+			}
+			if err := w.walk(r, d, ".", w.start, 0); err != tc.want {
+				t.Fatalf("got error %v, want %v", err, tc.want)
+			}
+			if files == 0 || w.held != 0 {
+				t.Fatalf("visited %d files, held = %d, want held = 0", files, w.held)
+			}
+		})
+	}
+}
+
 func mustWrite(t *testing.T, path string) {
 	t.Helper()
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
@@ -126,6 +203,44 @@ func TestWalk(t *testing.T) {
 			},
 			starts: []string{"victim", "sibling"},
 			want:   []string{"sibling", "sibling/f", "victim"},
+		},
+		{
+			name: "child of an open parent replaced by a symlink",
+			setup: func(t *testing.T, root, _ string) {
+				mustWrite(t, filepath.Join(root, "victim", "f"))
+			},
+			onEntry: func(t *testing.T, root, outside, rel string) error {
+				if rel == "victim" {
+					swapWithSymlink(t, filepath.Join(root, rel), outside)
+				}
+				return nil
+			},
+			want: []string{"", "victim"},
+		},
+		{
+			name: "files of an open parent replaced",
+			setup: func(t *testing.T, root, _ string) {
+				for i := range 3 * walkBatch {
+					mustWrite(t, filepath.Join(root, fmt.Sprint(i)))
+				}
+			},
+			onEntry: func(t *testing.T, root, _, rel string) error {
+				if rel != "" {
+					p := filepath.Join(root, rel)
+					if err := os.Remove(p); err != nil {
+						t.Fatal(err)
+					}
+					mustWrite(t, p)
+				}
+				return nil
+			},
+			want: func() []string {
+				w := []string{""}
+				for i := range 3 * walkBatch {
+					w = append(w, fmt.Sprint(i))
+				}
+				return w
+			}(),
 		},
 		{
 			name: "swap for a FIFO",
@@ -300,8 +415,8 @@ func TestWalk(t *testing.T) {
 				}
 				return nil
 			}
-			// Start at each swap target to avoid changes to an active
-			// directory stream in its parent.
+			// A row with starts begins at each swap target, so Walk opens
+			// no parent stream during the swap.
 			starts := tc.starts
 			if starts == nil {
 				starts = []string{"."}

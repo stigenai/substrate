@@ -318,13 +318,17 @@ func (a *Atelet) detach(uid string) (*ateletpb.ActorSnapshotState, error) {
 	return &ateletpb.ActorSnapshotState{LatestDurable: report}, nil
 }
 
-// Terminate stops the actor's sandbox, if any, and drops its local snapshot
-// on this node. Terminating an actor that is not running succeeds.
+// Terminate stops the actor's sandbox on the worker that the request names, and
+// drops its local snapshot on this node. As atelet does, it reaches no sandbox
+// when the request names no worker. Terminating an actor that is not running
+// succeeds.
 func (s ateletServer) Terminate(_ context.Context, req *ateletpb.TerminateRequest) (*ateletpb.TerminateResponse, error) {
 	a := s.atelet
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	delete(a.sandboxesByActorUID, req.GetActorUid())
+	if s, ok := a.sandboxesByActorUID[req.GetActorUid()]; ok && s.WorkerUID == req.GetWorkerPodUid() {
+		delete(a.sandboxesByActorUID, req.GetActorUid())
+	}
 	delete(a.localSnapshotByActorUID, req.GetActorUid())
 	return &ateletpb.TerminateResponse{}, nil
 }

@@ -176,9 +176,9 @@ func (w *ActorWorkflow) ensureMarkedSuspending(ctx context.Context, actorRef res
 	}
 	if state == ateapi.ActorState_ACTOR_STATE_SUSPENDING {
 		markSkipped(ctx, "actor already SUSPENDING")
-		// An earlier release can have recorded more than suspendFidelity permits.
+		// An earlier release can have recorded ROOTFS or MEMORY for a foreign workload.
 		const volumes = ateapi.SnapshotFidelity_SNAPSHOT_FIDELITY_VOLUMES
-		if suspendFidelity(actorTemplate, actor) != volumes || snapshotAtLatestGeneration(actor.GetStatus()).GetFidelity() <= volumes {
+		if !suspendRequiresVolumes(actorTemplate, actor) || snapshotAtLatestGeneration(actor.GetStatus()).GetFidelity() <= volumes {
 			return actor, nil
 		}
 		lowered, err := w.store.UpdateActor(ctx, actorRef, store.PreconditionFrom(actor), func(toUpdate *ateapi.Actor) error {
@@ -230,12 +230,16 @@ func (w *ActorWorkflow) ensureMarkedSuspending(ctx context.Context, actorRef res
 // template is a protected supervisor and the running workload did not start
 // under it: a resume must not give that root file system an activation.
 func suspendFidelity(tmpl *ateapi.ActorTemplate, actor *ateapi.Actor) ateapi.SnapshotFidelity {
-	activation, err := supervisorbootstrap.Describe(tmpl)
-	startedUnder := actor.GetStatus().GetSupervisorActivation().GetTemplateUid() == tmpl.GetMetadata().GetUid()
-	if err != nil || (activation != nil && !startedUnder && !supervisorbootstrap.IsGoldenActor(tmpl, actor)) {
+	if suspendRequiresVolumes(tmpl, actor) {
 		return ateapi.SnapshotFidelity_SNAPSHOT_FIDELITY_VOLUMES
 	}
 	return tmpl.GetSnapshotConfig().GetPreferredFidelity()
+}
+
+func suspendRequiresVolumes(tmpl *ateapi.ActorTemplate, actor *ateapi.Actor) bool {
+	activation, err := supervisorbootstrap.Describe(tmpl)
+	startedUnder := actor.GetStatus().GetSupervisorActivation().GetTemplateUid() == tmpl.GetMetadata().GetUid()
+	return err != nil || (activation != nil && !startedUnder && !supervisorbootstrap.IsGoldenActor(tmpl, actor))
 }
 
 // ensureAteletSuspended checkpoints the workload to the actor's persisted
@@ -271,7 +275,7 @@ func (w *ActorWorkflow) ensureAteletSuspended(ctx context.Context, actorRef reso
 	// actor is currently running (recorded on-node at Run/Restore) and pins it
 	// into the snapshot manifest.
 	inProgressSnap := snapshotAtLatestGeneration(actor.GetStatus())
-	fidelity := fidelityToAtelet(suspendFidelity(actorTemplate, actor))
+	fidelity := fidelityToAtelet(inProgressSnap.GetFidelity())
 	req := &ateletpb.CheckpointRequest{
 		WorkerPodUid:          assignment.GetWorkerPodUid(),
 		Atespace:              actor.GetMetadata().GetAtespace(),

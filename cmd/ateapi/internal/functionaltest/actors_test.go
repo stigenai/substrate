@@ -40,6 +40,7 @@ import (
 	"go.ate.dev/substrate/internal/preview"
 	"go.ate.dev/substrate/internal/proto/ateletpb"
 	"go.ate.dev/substrate/internal/resources"
+	"go.ate.dev/substrate/internal/supervisorbootstrap/supervisorbootstraptest"
 )
 
 // certificateSigningRequest is a valid CSR, for minting certificates.
@@ -1744,6 +1745,153 @@ func TestResumeActor_RetryWorkerIneligible(t *testing.T) {
 	if diff := cmp.Diff(wantWorker, h.GetWorker(w), protocmp.Transform(), ignoreVersion, ignoreUpdateTime); diff != "" {
 		t.Errorf("worker after a retry on it while ineligible (-want +got):\n%s", diff)
 	}
+}
+
+// protectedSupervisor makes a harness template a protected supervisor.
+func protectedSupervisor(tmpl *ateapi.ActorTemplate) {
+	protected := supervisorbootstraptest.Template()
+	probe := tmpl.Containers[0].WakeupProbe
+	tmpl.Containers, tmpl.Volumes, tmpl.SnapshotConfig = protected.Containers, protected.Volumes, protected.SnapshotConfig
+	tmpl.Containers[0].WakeupProbe = probe
+}
+
+// resumingSupervisor leaves a protected actor that holds a snapshot of its own
+// RESUMING on the only worker of a new pool.
+func resumingSupervisor(t *testing.T, h *harness.Harness) (*ateapi.ActorTemplate, *harness.WorkerPool, *harness.Node, *ateapi.Actor) {
+	t.Helper()
+	as := h.CreateAtespace("team-a")
+	pool := h.CreateWorkerPool("pool1", nil)
+	node := h.Node("a")
+	h.AddWorker(pool, node)
+	tmpl := h.NewTemplate(as, pool, protectedSupervisor)
+	ref := harness.ActorRef(h.SuspendedActor(as, tmpl))
+	node.Atelet.On(harness.AteletRestore).FailNext(harness.ErrUnavailable)
+	if _, err := h.Control.ResumeActor(t.Context(), &ateapi.ResumeActorRequest{Actor: ref}); err == nil {
+		t.Fatal("ResumeActor succeeded despite an unavailable atelet")
+	}
+	resuming := h.GetActor(ref)
+	if got := resuming.GetStatus().GetState(); got != ateapi.ActorState_ACTOR_STATE_RESUMING {
+		t.Fatalf("actor is %v after an unavailable atelet, want RESUMING", got)
+	}
+	return tmpl, pool, node, resuming
+}
+
+// remakeTemplate deletes old and creates a template with the same name, after
+// it adds a worker for the new golden actor.
+func remakeTemplate(t *testing.T, h *harness.Harness, pool *harness.WorkerPool, node *harness.Node, old *ateapi.ActorTemplate, opts ...harness.TemplateOption) *ateapi.ActorTemplate {
+	t.Helper()
+	h.AddWorker(pool, node)
+	ref := &ateapi.ObjectRef{Atespace: old.GetMetadata().GetAtespace(), Name: old.GetMetadata().GetName()}
+	if err := harness.RetryAborted(t.Context(), func() error {
+		_, err := h.Control.DeleteActorTemplate(t.Context(), &ateapi.DeleteActorTemplateRequest{ActorTemplate: ref})
+		return err
+	}); err != nil {
+		t.Fatalf("DeleteActorTemplate: %v", err)
+	}
+	sameName := func(tmpl *ateapi.ActorTemplate) { tmpl.Metadata.Name = ref.GetName() }
+	return h.NewTemplate(ref.GetAtespace(), pool, append(opts, sameName)...)
+}
+
+// assertRefusedForTemplate resumes before, which is RESUMING, and checks that
+// ate-api crashes it for its changed template without a call to the atelet.
+func assertRefusedForTemplate(t *testing.T, h *harness.Harness, node *harness.Node, before *ateapi.Actor) {
+	t.Helper()
+	ref := harness.ActorRef(before)
+	w := h.WorkerOf(before)
+	workerBefore := h.GetWorker(w)
+	rec := node.Atelet.RecordCalls()
+
+	_, err := h.Control.ResumeActor(t.Context(), &ateapi.ResumeActorRequest{Actor: ref})
+	if status.Code(err) != codes.FailedPrecondition {
+		t.Errorf("ResumeActor after the template was made again = %v, want FailedPrecondition", err)
+	}
+	assertCalls(t, rec)
+	want := mutated(before, func(a *ateapi.Actor) {
+		a.Status.State = ateapi.ActorState_ACTOR_STATE_CRASHED
+		a.Status.WorkerAssignment = nil
+		a.Status.Crash = &ateapi.ActorCrash{Message: "resume failed: actor template no longer matches the recorded supervisor activation"}
+	})
+	ignoreCrashTime := protocmp.IgnoreFields(&ateapi.ActorCrash{}, "crash_time")
+	if diff := cmp.Diff(want, h.GetActor(ref), protocmp.Transform(), ignoreVersion, ignoreUpdateTime, ignoreCrashTime); diff != "" {
+		t.Errorf("actor after its template was made again (-want +got):\n%s", diff)
+	}
+	wantWorker := mutated(workerBefore, func(wk *ateapi.Worker) {
+		wk.Status.Allocated = nil
+	})
+	if diff := cmp.Diff(wantWorker, h.GetWorker(w), protocmp.Transform(), ignoreVersion, ignoreUpdateTime); diff != "" {
+		t.Errorf("worker after its actor was refused (-want +got):\n%s", diff)
+	}
+}
+
+// An actor of a protected supervisor template, left RESUMING by a Restore that
+// failed with UNAVAILABLE, is resumed again. The request succeeds (OK), and the
+// actor becomes RUNNING with the same supervisor activation. The atelet
+// received exactly one Restore.
+func TestResumeActor_RetrySupervisor(t *testing.T) {
+	t.Parallel()
+	h := harness.New(t)
+	_, _, node, before := resumingSupervisor(t, h)
+	rec := node.Atelet.RecordCalls()
+
+	resp, err := h.ResumeActorWithRetries(t.Context(), &ateapi.ResumeActorRequest{Actor: harness.ActorRef(before)})
+	if err != nil {
+		t.Fatalf("ResumeActor: %v", err)
+	}
+	assertCalls(t, rec, harness.AteletRestore)
+	if got := resp.GetActor().GetStatus().GetState(); got != ateapi.ActorState_ACTOR_STATE_RUNNING {
+		t.Errorf("actor is %v, want RUNNING", got)
+	}
+	if diff := cmp.Diff(before.GetStatus().GetSupervisorActivation(), resp.GetActor().GetStatus().GetSupervisorActivation(), protocmp.Transform()); diff != "" {
+		t.Errorf("supervisor activation after the retry (-want +got):\n%s", diff)
+	}
+}
+
+// A RESUMING actor's protected template is deleted and made again with the same
+// name and spec, and the actor is resumed again. The request fails with
+// FAILED_PRECONDITION, the actor becomes CRASHED with no worker assignment and
+// a crash message naming the template change, its worker is released, and the
+// atelet receives no call. A revert and a resume then succeed (OK), and the
+// actor is RUNNING with a new activation for the new template.
+func TestResumeActor_RetrySupervisorTemplateRemade(t *testing.T) {
+	t.Parallel()
+	h := harness.New(t)
+	old, pool, node, before := resumingSupervisor(t, h)
+	remade := remakeTemplate(t, h, pool, node, old, protectedSupervisor)
+
+	assertRefusedForTemplate(t, h, node, before)
+
+	ref := harness.ActorRef(before)
+	if _, err := h.Control.RevertActor(t.Context(), &ateapi.RevertActorRequest{Actor: ref}); err != nil {
+		t.Fatalf("RevertActor: %v", err)
+	}
+	resp, err := h.ResumeActorWithRetries(t.Context(), &ateapi.ResumeActorRequest{Actor: ref})
+	if err != nil {
+		t.Fatalf("ResumeActor after the revert: %v", err)
+	}
+	if got := resp.GetActor().GetStatus().GetState(); got != ateapi.ActorState_ACTOR_STATE_RUNNING {
+		t.Errorf("actor is %v, want RUNNING", got)
+	}
+	activation := resp.GetActor().GetStatus().GetSupervisorActivation()
+	if got, want := activation.GetTemplateUid(), remade.GetMetadata().GetUid(); got != want {
+		t.Errorf("activation template UID = %q, want %q", got, want)
+	}
+	if got := activation.GetActivationId(); got == "" || got == before.GetStatus().GetSupervisorActivation().GetActivationId() {
+		t.Errorf("activation ID = %q, want a new one", got)
+	}
+}
+
+// A RESUMING actor's protected template is deleted and made again with the same
+// name as an ordinary template, and the actor is resumed again. The request
+// fails with FAILED_PRECONDITION, the actor becomes CRASHED with no worker
+// assignment and a crash message naming the template change, its worker is
+// released, and the atelet receives no call.
+func TestResumeActor_RetrySupervisorTemplateRemadeOrdinary(t *testing.T) {
+	t.Parallel()
+	h := harness.New(t)
+	old, pool, node, before := resumingSupervisor(t, h)
+	remakeTemplate(t, h, pool, node, old)
+
+	assertRefusedForTemplate(t, h, node, before)
 }
 
 // Resumes an actor whose template has an external volume. The request

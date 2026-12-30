@@ -416,6 +416,16 @@ new files have no entry: `aws`, `static-worker` and `layerfs-e2e`.
 - **Reason:** Deep sandbox trees can exhaust file descriptors and prevent cleanup.
 - **Remove when:** upstream merges it.
 
+### egress-e2e-capacity
+
+- **Status:** `candidate`
+- **Upstream files:** `internal/e2e/suites/egressmitm/egressmitm_test.go` and
+  `internal/e2e/suites/egresscredinject/egresscredinject_test.go`.
+- **Reason:** `ResumeActor` can return `ResourceExhausted` right after a worker
+  becomes free, because each `ate-api-server` replica has its own worker cache.
+  The helpers now use `e2e.ResumeActorAwaitCapacity`.
+- **Remove when:** upstream merges it.
+
 ## Proto fields and migrations
 
 Upstream v1.1.0 took numbers that the fork used on v1.0.1. The fork now uses:

@@ -28,6 +28,7 @@ import (
 	"golang.org/x/sys/unix"
 
 	"go.ate.dev/substrate/internal/imagecache"
+	"go.ate.dev/substrate/internal/mountinfo"
 	"go.ate.dev/substrate/internal/nodepath"
 )
 
@@ -83,7 +84,7 @@ func CleanupSandboxState(ctx context.Context, id string) {
 
 func removeSandboxDirs(ctx context.Context, dirs []string) {
 	removable := make(map[string]bool, len(dirs))
-	if b, err := os.ReadFile("/proc/self/mountinfo"); err != nil {
+	if mps, err := selfMountPoints(); err != nil {
 		// Without the mount table there is no telling what is still mounted
 		// under the dirs, so none of them is provably safe to remove.
 		slog.WarnContext(ctx, "Cannot read mountinfo; leaving sandbox dirs in place",
@@ -94,12 +95,7 @@ func removeSandboxDirs(ctx context.Context, dirs []string) {
 		}
 		type mount struct{ mp, dir string }
 		var mounts []mount
-		for _, line := range strings.Split(string(b), "\n") {
-			fields := strings.Fields(line)
-			if len(fields) < 5 {
-				continue
-			}
-			mp := fields[4] // mount point
+		for _, mp := range mps {
 			for _, d := range dirs {
 				if mp == d || strings.HasPrefix(mp, d+"/") {
 					mounts = append(mounts, mount{mp: mp, dir: d})
@@ -128,6 +124,15 @@ func removeSandboxDirs(ctx context.Context, dirs []string) {
 				slog.String("dir", d), slog.Any("err", err))
 		}
 	}
+}
+
+func selfMountPoints() ([]string, error) {
+	f, err := os.Open("/proc/self/mountinfo")
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	return mountinfo.MountPoints(f)
 }
 
 // isSandboxProcess reports whether a process is a VMM or virtiofsd serving the

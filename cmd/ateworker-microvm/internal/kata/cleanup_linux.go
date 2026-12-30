@@ -83,13 +83,20 @@ func CleanupSandboxState(ctx context.Context, id string) {
 }
 
 func removeSandboxDirs(ctx context.Context, dirs []string) {
-	removable := make(map[string]bool, len(dirs))
-	if mps, err := selfMountPoints(); err != nil {
+	mps, err := selfMountPoints()
+	if err != nil {
 		// Without the mount table there is no telling what is still mounted
 		// under the dirs, so none of them is provably safe to remove.
 		slog.WarnContext(ctx, "Cannot read mountinfo; leaving sandbox dirs in place",
 			slog.Any("err", err))
-	} else {
+		return
+	}
+	removeSandboxDirsFromSnapshot(ctx, dirs, mps)
+}
+
+func removeSandboxDirsFromSnapshot(ctx context.Context, dirs, mps []string) {
+	removable := make(map[string]bool, len(dirs))
+	{
 		for _, d := range dirs {
 			removable[d] = true
 		}

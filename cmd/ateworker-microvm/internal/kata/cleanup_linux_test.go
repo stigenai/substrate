@@ -42,6 +42,10 @@ func TestMountinfoOpenFailure(t *testing.T) {
 	t.Cleanup(func() { _ = listener.Close() })
 
 	mountinfo := fmt.Sprintf("/proc/%d/mountinfo", os.Getpid())
+	snapshot, err := selfMountPoints()
+	if err != nil {
+		t.Fatal(err)
+	}
 	if err := unix.Mount(socket, mountinfo, "", unix.MS_BIND, ""); err != nil {
 		t.Fatal(err)
 	}
@@ -55,6 +59,10 @@ func TestMountinfoOpenFailure(t *testing.T) {
 	removeSandboxDirs(context.Background(), []string{sandbox})
 	if _, err := os.Lstat(sandbox); err != nil {
 		t.Fatalf("sandbox must stay when mountinfo cannot open: %v", err)
+	}
+	removeSandboxDirsFromSnapshot(context.Background(), []string{sandbox}, snapshot)
+	if _, err := os.Lstat(sandbox); err != nil {
+		t.Fatalf("sandbox must stay when the second mountinfo read fails: %v", err)
 	}
 }
 

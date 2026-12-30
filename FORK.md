@@ -384,6 +384,14 @@ new files have no entry: `aws`, `static-worker` and `layerfs-e2e`.
   but no upstream release has it yet.
 - **Remove when:** the stack moves to an upstream tag with ca89b3db24.
 
+### actor-isolation-delete
+
+- **Status:** `test-only`
+- **Upstream files:** `internal/e2e/suites/security/actor_isolation_test.go`
+- **Reason:** `DeleteActor` can return `Aborted` while another operation holds
+  the victim's lease. Retry that call before the snapshot removal check.
+- **Remove when:** upstream retries the victim delete on lease conflict.
+
 ### microvm-rootfs
 
 - **Status:** `candidate`
@@ -414,6 +422,16 @@ new files have no entry: `aws`, `static-worker` and `layerfs-e2e`.
 - **Status:** `candidate`
 - **Upstream files:** `cmd/ateworker-microvm/internal/kata/cleanup_linux{,_test}.go`
 - **Reason:** Deep sandbox trees can exhaust file descriptors and prevent cleanup.
+- **Remove when:** upstream merges it.
+
+### egress-e2e-capacity
+
+- **Status:** `candidate`
+- **Upstream files:** `internal/e2e/suites/egressmitm/egressmitm_test.go` and
+  `internal/e2e/suites/egresscredinject/egresscredinject_test.go`.
+- **Reason:** `ResumeActor` can return `ResourceExhausted` right after a worker
+  becomes free, because each `ate-api-server` replica has its own worker cache.
+  The helpers now use `e2e.ResumeActorAwaitCapacity`.
 - **Remove when:** upstream merges it.
 
 ## Proto fields and migrations

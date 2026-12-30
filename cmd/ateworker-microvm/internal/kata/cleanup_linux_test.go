@@ -135,6 +135,41 @@ func TestRemoveSandboxDirsDeepTree(t *testing.T) {
 	}
 }
 
+func TestRemoveSandboxDirsRecheck(t *testing.T) {
+	roottest.Require(t, "bind mounts")
+	root := t.TempDir()
+	for _, name := range []string{"sandbox", "sandbox-other", "child", "stale", "clean"} {
+		if err := os.Mkdir(filepath.Join(root, name), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	child := filepath.Join(root, "child", "volume")
+	if err := os.Mkdir(child, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, target := range []string{filepath.Join(root, "sandbox-other"), child} {
+		if err := unix.Mount(t.TempDir(), target, "", unix.MS_BIND, ""); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = unix.Unmount(target, unix.MNT_DETACH) })
+	}
+	stale := filepath.Join(root, "stale")
+	removeSandboxDirsFromSnapshot(context.Background(), []string{
+		filepath.Join(root, "sandbox"), filepath.Join(root, "sandbox-other"),
+		filepath.Join(root, "child"), stale, filepath.Join(root, "clean"),
+	}, []string{filepath.Join(stale, "absent", "volume")})
+	for _, name := range []string{"sandbox-other", "child", "stale"} {
+		if _, err := os.Stat(filepath.Join(root, name)); err != nil {
+			t.Errorf("%s must stay: %v", name, err)
+		}
+	}
+	for _, name := range []string{"sandbox", "clean"} {
+		if _, err := os.Stat(filepath.Join(root, name)); !os.IsNotExist(err) {
+			t.Errorf("%s must be removed: %v", name, err)
+		}
+	}
+}
+
 func TestRemoveSandboxDirsMounts(t *testing.T) {
 	roottest.Require(t, "bind mounts")
 	for _, tc := range []struct {

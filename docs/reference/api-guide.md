@@ -855,6 +855,7 @@ Discards an actor's live or crashed execution and transitions it to `ACTOR_STATE
     *   `options`: (Optional) `version` and `uid` guards on the actor. A mismatch returns `ABORTED`. A call can change `version` before it fails, so read the actor again before a retry.
 *   **Response:** `RevertActorResponse` containing the reverted `Actor` in `ACTOR_STATE_SUSPENDED`.
 *   Reverting terminates any bound worker sandbox, clears node-local checkpoints, and garbage-collects any partial external snapshot left by an interrupted suspend while preserving the last committed durable snapshot in `status.snapshots`.
+*   A crash releases the worker but does not stop the sandbox. Until a revert or a delete, a sandbox that stayed on the worker can hold room there. `RevertActor` and `DeleteActor` stop it on the worker that `status.crash.worker_pod_uid` names.
 *   External volumes are not reverted. Their contents are never part of a snapshot, so a reverted actor comes back with its memory and root filesystem rewound but its volumes exactly as the discarded execution left them.
 
 #### `DeleteActor`

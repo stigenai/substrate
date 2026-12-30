@@ -264,6 +264,7 @@ func (w *WorkerWorkflow) crashBoundActor(ctx context.Context, worker *ateapi.Wor
 	_, err := w.store.UpdateActorAndRelease(ctx, actorRef, store.PreconditionFrom(actor), func(toUpdate *ateapi.Actor) error {
 		toUpdate.Status.State = ateapi.ActorState_ACTOR_STATE_CRASHED
 		toUpdate.Status.Crash = newActorCrash(opName, crashMsg)
+		toUpdate.Status.Crash.WorkerPodUid = toUpdate.GetStatus().GetWorkerAssignment().GetWorkerPodUid()
 		toUpdate.Status.WorkerAssignment = nil
 		return nil
 	})

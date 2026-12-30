@@ -476,7 +476,7 @@ func TestDeleteWorker_HostingActor(t *testing.T) {
 	want := mutated(before, func(a *ateapi.Actor) {
 		a.Status.State = ateapi.ActorState_ACTOR_STATE_CRASHED
 		a.Status.WorkerAssignment = nil
-		a.Status.Crash = &ateapi.ActorCrash{Message: "worker pod went away while hosting the actor"}
+		a.Status.Crash = &ateapi.ActorCrash{WorkerPodUid: host.Name, Message: "worker pod went away while hosting the actor"}
 	})
 	ignoreCrashTime := protocmp.IgnoreFields(&ateapi.ActorCrash{}, "crash_time")
 	if diff := cmp.Diff(want, h.GetActor(ref), protocmp.Transform(), ignoreVersion, ignoreUpdateTime, ignoreCrashTime); diff != "" {

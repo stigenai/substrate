@@ -66,6 +66,12 @@ func (s *AteWorkerService) supervisorStopBinding(req *ateworkerpb.TerminateWorkl
 }
 
 func (s *AteWorkerService) stopSupervisorProcesses(ctx context.Context, req *ateworkerpb.TerminateWorkloadRequest) (*ateapi.SupervisorActivation, error) {
+	// ate-api sends no activation for a crashed actor, whose activation or
+	// spec can differ from the hosted one. The ordinary teardown stops it, and
+	// no activation means no acknowledgement.
+	if req.GetSpec().GetSupervisorActivation() == nil {
+		return nil, nil
+	}
 	activation, err := s.supervisorStopBinding(req)
 	if err != nil || activation == nil {
 		return activation, err

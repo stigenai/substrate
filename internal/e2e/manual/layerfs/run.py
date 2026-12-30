@@ -13,7 +13,8 @@
 # limitations under the License.
 
 # The LayerFS actor. It serves /healthz for the wakeup probe. GET /run starts
-# the LayerFS test once in the background. GET /result returns its output as
+# the LayerFS test once in the background, in a child user and mount namespace
+# that can mount without SYS_ADMIN. GET /result returns its output as
 # text/plain: status 202 while the test runs, 200 when it is done.
 # The test seals a store from a sample tree (ax_probe init), mounts it twice
 # (the first mount installs the store, the second is warm), reads files and
@@ -21,8 +22,10 @@
 # the container rootfs. Lines that start with RESULT or AX_PROBE carry the
 # results. DIAG lines show the processes when a step does not exit in time.
 import http.server
+import os
 import subprocess
 import threading
+import time
 
 LOG = "/tmp/layerfs-run.log"
 lock = threading.Lock()
@@ -114,6 +117,26 @@ phase
 '''
 
 
+def start_test():
+    log = open(LOG, "wb")
+    p = subprocess.Popen(["unshare", "--user", "--mount", "bash", "-c", 'read -r go && exec bash -c "$0"', TEST],
+                         stdin=subprocess.PIPE, stdout=log, stderr=subprocess.STDOUT)
+    try:
+        own = os.readlink("/proc/self/ns/user")
+        while p.poll() is None and os.readlink(f"/proc/{p.pid}/ns/user") == own:
+            time.sleep(0.01)
+        # ax_probe runs its command as uid 1001, so map more than root.
+        for name in ("uid_map", "gid_map"):
+            with open(f"/proc/{p.pid}/{name}", "w") as f:
+                f.write("0 0 65536")
+        p.stdin.write(b"go\n")
+        p.stdin.close()
+    except OSError as e:
+        log.write(f"RESULT userns=failed:_{e}\n".encode())
+        p.kill()
+    return p
+
+
 class Handler(http.server.BaseHTTPRequestHandler):
     def do_GET(self):
         global proc
@@ -123,7 +146,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         elif self.path == "/run":
             with lock:
                 if proc is None:
-                    proc = subprocess.Popen(["bash", "-c", TEST], stdout=open(LOG, "wb"), stderr=subprocess.STDOUT)
+                    proc = start_test()
             body = b"started\n"
         elif self.path == "/result":
             with lock:

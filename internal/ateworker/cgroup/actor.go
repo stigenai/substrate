@@ -242,15 +242,10 @@ func KillLeafUnder(ctx context.Context, root, name string) error {
 		}
 		// The leaf is gone, or the kernel has no cgroup.kill.
 		events, readErr := os.ReadFile(filepath.Join(path, "cgroup.events"))
-		switch {
-		case errors.Is(readErr, fs.ErrNotExist):
-			return nil
-		case readErr != nil:
-			return fmt.Errorf("while checking cgroup %q: %w", path, readErr)
-		case strings.Contains(string(events), "populated 0"):
+		if errors.Is(readErr, fs.ErrNotExist) || strings.Contains(string(events), "populated 0") {
 			return nil
 		}
-		return fmt.Errorf("while killing cgroup %q, which is not empty: %w", path, err)
+		return fmt.Errorf("while killing cgroup %q, which is not known to be empty: %w", path, errors.Join(err, readErr))
 	}
 	ticker := time.NewTicker(5 * time.Millisecond)
 	defer ticker.Stop()

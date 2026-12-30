@@ -24,19 +24,22 @@ import (
 )
 
 // KillLeafUnder cannot kill a leaf without cgroup.kill. It returns nil only if
-// the leaf is empty or gone.
+// the leaf is empty or gone. A refused write to cgroup.kill is always an error.
 func TestKillLeafUnderWithoutCgroupKill(t *testing.T) {
 	for _, tc := range []struct {
 		name   string
 		events string // empty: no leaf
 		// unreadable makes cgroup.events a dir, so that the read fails.
 		unreadable bool
-		wantErr    bool
+		// refused makes cgroup.kill a dir, so that the write fails.
+		refused bool
+		wantErr bool
 	}{
 		{name: "populated", events: "populated 1\n", wantErr: true},
 		{name: "empty", events: "populated 0\n"},
 		{name: "missing leaf"},
 		{name: "unreadable events", unreadable: true, wantErr: true},
+		{name: "refused kill", events: "populated 0\n", refused: true, wantErr: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			root := t.TempDir()
@@ -51,6 +54,11 @@ func TestKillLeafUnderWithoutCgroupKill(t *testing.T) {
 			}
 			if tc.unreadable {
 				if err := os.MkdirAll(filepath.Join(root, "actor", "cgroup.events"), 0o755); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if tc.refused {
+				if err := os.Mkdir(filepath.Join(root, "actor", "cgroup.kill"), 0o755); err != nil {
 					t.Fatal(err)
 				}
 			}

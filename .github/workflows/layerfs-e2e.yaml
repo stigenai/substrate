@@ -39,6 +39,11 @@ jobs:
     timeout-minutes: 90
     env:
       ATE_ATENET_DATAPLANE: envoy
+      # The installer requires a credential provider selection.
+      ATE_CREDENTIAL_PROVIDER: '{"name":"k8s.io"}'
+      # The test reaches its actors through the router, which allows the e2e
+      # client only if the install lists it.
+      ATE_INGRESS_ALLOWED_SPIFFE_IDS: spiffe://cluster.local/ns/ate-e2e-router-client/sa/router-client
       ARTIFACTS: ${{ github.workspace }}/_artifacts
       LAYERFS_SOURCE_IMAGE: ${{ inputs.image || 'ghcr.io/stigenai/layerfs-spike:probe-67310175e' }}
     steps:

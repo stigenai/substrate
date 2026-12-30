@@ -13,10 +13,12 @@
 # limitations under the License.
 
 # The LayerFS test's ActorTemplates: protojson-shaped ateapi.ActorTemplate
-# documents. Both run run.py in the LayerFS spike image with SYS_ADMIN, which
-# the mount needs, and SETUID and SETGID, which ax_probe needs to run its
-# command in the mount as uid 1001. They differ only in the pool they select
-# from the guestdevices pool manifest.
+# documents. Both run run.py in the LayerFS spike image. run.py mounts from a
+# child user namespace, because admission rejects SYS_ADMIN. To write the maps
+# of that namespace it needs SETUID, SETGID and SETFCAP.
+#
+# The templates differ only in the pool they select from the guestdevices pool
+# manifest.
 # The test fills the LAYERFS_IMAGE placeholder (pinned by digest) and the
 # LAYERFS_COMMAND placeholder (a JSON list that runs run.py).
 
@@ -32,7 +34,7 @@ containers:
   command: ${LAYERFS_COMMAND}
   securityContext:
     capabilities:
-      add: ["SYS_ADMIN", "SETUID", "SETGID"]
+      add: ["SETFCAP", "SETUID", "SETGID"]
   wakeupProbe:
     httpGet:
       path: /healthz
@@ -57,7 +59,7 @@ containers:
   command: ${LAYERFS_COMMAND}
   securityContext:
     capabilities:
-      add: ["SYS_ADMIN", "SETUID", "SETGID"]
+      add: ["SETFCAP", "SETUID", "SETGID"]
   wakeupProbe:
     httpGet:
       path: /healthz

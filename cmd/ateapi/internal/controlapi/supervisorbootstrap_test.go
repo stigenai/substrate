@@ -241,6 +241,10 @@ func TestSupervisorSuspendFidelity(t *testing.T) {
 	seedCurrentRetry := func(t *testing.T, a *ateapi.Actor, tmpl *ateapi.ActorTemplate) {
 		seedRetry(t, a, tmpl, tmpl.GetMetadata().GetUid())
 	}
+	seedMemoryRetry := func(t *testing.T, a *ateapi.Actor, tmpl *ateapi.ActorTemplate) {
+		seedRetry(t, a, tmpl, "00000000-0000-4000-8000-000000000000")
+		a.Status.Snapshots[0].Fidelity = ateapi.SnapshotFidelity_SNAPSHOT_FIDELITY_MEMORY
+	}
 	for name, tc := range map[string]struct {
 		mode suspendMode
 		// seed changes the running actor before the suspend.
@@ -248,7 +252,8 @@ func TestSupervisorSuspendFidelity(t *testing.T) {
 		want        ateapi.SnapshotFidelity
 		wantRestore ateapi.SnapshotFidelity
 		// failWrite makes each actor update of the suspend fail.
-		failWrite bool
+		failWrite       bool
+		invalidTemplate bool
 	}{
 		"ordinary workload, sync":  {mode: suspendSync, want: volumes},
 		"ordinary workload, async": {mode: suspendAsync, want: volumes},
@@ -263,10 +268,8 @@ func TestSupervisorSuspendFidelity(t *testing.T) {
 			a.Status.SupervisorActivation = activation(oldUID)
 			seedRetry(t, a, tmpl, oldUID)
 		}},
-		"memory retry after template replacement": {mode: suspendSync, want: volumes, seed: func(t *testing.T, a *ateapi.Actor, tmpl *ateapi.ActorTemplate) {
-			seedRetry(t, a, tmpl, "00000000-0000-4000-8000-000000000000")
-			a.Status.Snapshots[0].Fidelity = ateapi.SnapshotFidelity_SNAPSHOT_FIDELITY_MEMORY
-		}},
+		"memory retry after template replacement":              {mode: suspendSync, want: volumes, seed: seedMemoryRetry},
+		"memory retry after replacement with invalid template": {mode: suspendSync, want: volumes, seed: seedMemoryRetry, invalidTemplate: true},
 		// A release without the rule recorded ROOTFS, then refused the Checkpoint.
 		"retry of a suspend recorded as rootfs": {mode: suspendSync, want: volumes, seed: seedCurrentRetry},
 		"retry whose write fails":               {mode: suspendSync, failWrite: true, seed: seedCurrentRetry},
@@ -275,6 +278,14 @@ func TestSupervisorSuspendFidelity(t *testing.T) {
 			ctx := context.Background()
 			persistence := newTestPersistence(t)
 			w, atelet, ref, tmpl := newRemadeTemplateWorkflow(t, persistence)
+			if tc.invalidTemplate {
+				if _, err := persistence.UpdateActorTemplate(ctx, resources.ActorTemplateRefFromActorTemplate(tmpl), store.PreconditionFrom(tmpl), func(db *ateapi.ActorTemplate) error {
+					db.SnapshotConfig.PreferredFidelity = ateapi.SnapshotFidelity_SNAPSHOT_FIDELITY_MEMORY
+					return nil
+				}); err != nil {
+					t.Fatalf("UpdateActorTemplate: %v", err)
+				}
+			}
 			if tc.seed != nil {
 				running := mustReadActor(t, ctx, persistence, ref)
 				if _, err := persistence.UpdateActor(ctx, ref, store.PreconditionFrom(running), func(a *ateapi.Actor) error {
@@ -304,6 +315,9 @@ func TestSupervisorSuspendFidelity(t *testing.T) {
 			stored := mustReadActor(t, ctx, persistence, ref)
 			if got := snapshotAtLatestGeneration(stored.GetStatus()).GetFidelity(); got != tc.want {
 				t.Errorf("stored fidelity = %v, want %v", got, tc.want)
+			}
+			if tc.invalidTemplate {
+				return
 			}
 
 			// Resume as assignWorkerAttempt leaves the actor.

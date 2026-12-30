@@ -176,9 +176,11 @@ func (w *ActorWorkflow) ensureMarkedSuspending(ctx context.Context, actorRef res
 	}
 	if state == ateapi.ActorState_ACTOR_STATE_SUSPENDING {
 		markSkipped(ctx, "actor already SUSPENDING")
-		// An earlier release can have recorded ROOTFS or MEMORY for a foreign workload.
+		// Keep the request fidelity if atelet may have committed it under
+		// the previous template. Resume limits that snapshot to VOLUMES.
+		snap := snapshotAtLatestGeneration(actor.GetStatus())
 		const volumes = ateapi.SnapshotFidelity_SNAPSHOT_FIDELITY_VOLUMES
-		if !suspendRequiresVolumes(actorTemplate, actor) || snapshotAtLatestGeneration(actor.GetStatus()).GetFidelity() <= volumes {
+		if templateReplaced(snap, actorTemplate) || !suspendRequiresVolumes(actorTemplate, actor) || snap.GetFidelity() <= volumes {
 			return actor, nil
 		}
 		lowered, err := w.store.UpdateActor(ctx, actorRef, store.PreconditionFrom(actor), func(toUpdate *ateapi.Actor) error {

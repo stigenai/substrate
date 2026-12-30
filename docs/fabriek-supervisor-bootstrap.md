@@ -21,8 +21,10 @@ fail closed. The template must set `snapshotConfig.preferredFidelity` to
 cold-boots the supervisor. Resume refuses an actor whose snapshot to restore
 holds memory. A suspend records a `VOLUMES` snapshot when the running workload
 did not start under this template, for example after a person makes the template
-again. The resume then does not restore that root file system. The golden actor, which the template reconciler names after the
-template UID, receives an empty protected volume and no token. Files in
+again. A suspend retry keeps the original fidelity if the snapshot records a
+different template UID. Resume limits that snapshot to `VOLUMES`.
+The golden actor, which the template reconciler names after the template UID,
+receives an empty protected volume and no token. Files in
 SystemInfo are excluded from snapshots, but file exclusion alone does not
 exclude bytes read into memory, which is why memory snapshots are refused.
 

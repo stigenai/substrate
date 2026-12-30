@@ -232,11 +232,20 @@ func TestSupervisorSuspendFidelity(t *testing.T) {
 	activation := func(templateUID string) *ateapi.SupervisorActivation {
 		return &ateapi.SupervisorActivation{ActivationId: "activation-1", WorkerUid: "worker-pod-uid", TemplateUid: templateUID}
 	}
+	seedRetry := func(t *testing.T, a *ateapi.Actor, tmpl *ateapi.ActorTemplate, snapshotTemplateUID string) {
+		a.Status.State = ateapi.ActorState_ACTOR_STATE_SUSPENDING
+		a.Status.LastAssignedGeneration = 1
+		uri := mustActorSnapshotURI(t, tmpl, a, "snap-1")
+		a.Status.Snapshots = []*ateapi.Snapshot{newDurableSnapshot(1, ateapi.SnapshotOwner_SNAPSHOT_OWNER_ACTOR, rootfs, snapshotTemplateUID, uri.Name(), uri.String(), ateapi.SnapshotStorageState_SNAPSHOT_STORAGE_STATE_PENDING)}
+	}
+	seedCurrentRetry := func(t *testing.T, a *ateapi.Actor, tmpl *ateapi.ActorTemplate) {
+		seedRetry(t, a, tmpl, tmpl.GetMetadata().GetUid())
+	}
 	for name, tc := range map[string]struct {
 		mode suspendMode
 		// seed changes the running actor before the suspend.
-		seed func(*testing.T, *ateapi.Actor, *ateapi.ActorTemplate)
-		want ateapi.SnapshotFidelity
+		seed        func(*testing.T, *ateapi.Actor, *ateapi.ActorTemplate)
+		want        ateapi.SnapshotFidelity
 		wantRestore ateapi.SnapshotFidelity
 		// failWrite makes each actor update of the suspend fail.
 		failWrite bool
@@ -249,27 +258,14 @@ func TestSupervisorSuspendFidelity(t *testing.T) {
 		"workload of this template": {mode: suspendSync, want: rootfs, seed: func(_ *testing.T, a *ateapi.Actor, tmpl *ateapi.ActorTemplate) {
 			a.Status.SupervisorActivation = activation(tmpl.GetMetadata().GetUid())
 		}},
-		// A release without the rule recorded ROOTFS, then refused the Checkpoint.
 		"retry after template replacement": {mode: suspendSync, want: rootfs, wantRestore: volumes, seed: func(t *testing.T, a *ateapi.Actor, tmpl *ateapi.ActorTemplate) {
 			const oldUID = "00000000-0000-4000-8000-000000000000"
 			a.Status.SupervisorActivation = activation(oldUID)
-			a.Status.State = ateapi.ActorState_ACTOR_STATE_SUSPENDING
-			a.Status.LastAssignedGeneration = 1
-			uri := mustActorSnapshotURI(t, tmpl, a, "snap-1")
-			a.Status.Snapshots = []*ateapi.Snapshot{newDurableSnapshot(1, ateapi.SnapshotOwner_SNAPSHOT_OWNER_ACTOR, rootfs, oldUID, uri.Name(), uri.String(), ateapi.SnapshotStorageState_SNAPSHOT_STORAGE_STATE_PENDING)}
+			seedRetry(t, a, tmpl, oldUID)
 		}},
-		"retry of a suspend recorded as rootfs": {mode: suspendSync, want: volumes, seed: func(t *testing.T, a *ateapi.Actor, tmpl *ateapi.ActorTemplate) {
-			a.Status.State = ateapi.ActorState_ACTOR_STATE_SUSPENDING
-			a.Status.LastAssignedGeneration = 1
-			uri := mustActorSnapshotURI(t, tmpl, a, "snap-1")
-			a.Status.Snapshots = []*ateapi.Snapshot{newDurableSnapshot(1, ateapi.SnapshotOwner_SNAPSHOT_OWNER_ACTOR, rootfs, tmpl.GetMetadata().GetUid(), uri.Name(), uri.String(), ateapi.SnapshotStorageState_SNAPSHOT_STORAGE_STATE_PENDING)}
-		}},
-		"retry whose write fails": {mode: suspendSync, failWrite: true, seed: func(t *testing.T, a *ateapi.Actor, tmpl *ateapi.ActorTemplate) {
-			a.Status.State = ateapi.ActorState_ACTOR_STATE_SUSPENDING
-			a.Status.LastAssignedGeneration = 1
-			uri := mustActorSnapshotURI(t, tmpl, a, "snap-1")
-			a.Status.Snapshots = []*ateapi.Snapshot{newDurableSnapshot(1, ateapi.SnapshotOwner_SNAPSHOT_OWNER_ACTOR, rootfs, tmpl.GetMetadata().GetUid(), uri.Name(), uri.String(), ateapi.SnapshotStorageState_SNAPSHOT_STORAGE_STATE_PENDING)}
-		}},
+		// A release without the rule recorded ROOTFS, then refused the Checkpoint.
+		"retry of a suspend recorded as rootfs": {mode: suspendSync, want: volumes, seed: seedCurrentRetry},
+		"retry whose write fails":               {mode: suspendSync, failWrite: true, seed: seedCurrentRetry},
 	} {
 		t.Run(name, func(t *testing.T) {
 			ctx := context.Background()

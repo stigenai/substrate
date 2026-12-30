@@ -445,6 +445,18 @@ new files have no entry: `aws`, `static-worker` and `layerfs-e2e`.
   The helpers now use `e2e.ResumeActorAwaitCapacity`.
 - **Remove when:** upstream merges it.
 
+### egress-clienthello-timeout
+
+- **Status:** `merged`
+- **Upstream files:** `manifests/ate-install/atenet-egress.yaml`,
+  `cmd/atenet/internal/router/egressmanifest_test.go` and
+  `docs/guides/egress-traffic.md`.
+- **Reason:** `mitm_listener` waited 1 s for the ClientHello. A busy actor sent
+  it later, so the gateway closed the connection. Upstream `main` waits 5 s
+  (agent-substrate/substrate#4584, commit a66c590e), but the base of this stack
+  does not have it.
+- **Remove when:** the stack moves to an upstream tag with a66c590e.
+
 ## Proto fields and migrations
 
 Upstream v1.1.0 took numbers that the fork used on v1.0.1. The fork now uses:

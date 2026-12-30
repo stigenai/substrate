@@ -269,7 +269,8 @@ new files have no entry: `aws`, `static-worker` and `layerfs-e2e`.
 - **Upstream files:** the Terminate response path through the workers, atelet
   and the control plane; the delete workflow; `atepg` and migration
   `000005_supervisor_termination.sql`; the `Control.ReadSupervisorTermination`
-  RPC and its authz rule; the cgroup stop.
+  RPC and its authz rule; the cgroup stop. The workers stop a protected actor
+  with no acknowledgement when Terminate has no supervisor activation.
 - **Reason:** delete and terminate are fixed steps in the core workflow. The
   receipt must be written in the same transaction as the actor delete.
 - **Remove when:** upstream adds a verified stop or a deletion receipt, or we
@@ -424,6 +425,16 @@ new files have no entry: `aws`, `static-worker` and `layerfs-e2e`.
 - **Reason:** Deep sandbox trees can exhaust file descriptors and prevent cleanup.
 - **Remove when:** upstream merges it.
 
+### crash-worker-cleanup
+
+- **Status:** `candidate`
+- **Upstream files:** `api/ateapi/v1/ateapi.proto` and the generated code, and
+  `cmd/ateapi/internal/controlapi/{crash,workflow_delete,workflow_worker_delete}.go`
+  and a comment in `cmd/atelet/main.go`.
+- **Reason:** a crash releases the worker but sends no stop. After a lost Restore
+  reply, revert and delete then named no worker, and the sandbox stayed.
+- **Remove when:** upstream stops the sandbox of a crashed actor.
+
 ### egress-e2e-capacity
 
 - **Status:** `candidate`
@@ -454,6 +465,7 @@ Upstream v1.1.0 took numbers that the fork used on v1.0.1. The fork now uses:
 |---|---|---|
 | `HttpsRule.path_prefixes`, `HttpsRule.paths` | 5, 6 | 4 is `tls_effects` |
 | `ActorStatus.supervisor_activation`, `supervisor_stop`, `supervisor_stop_node` | 9, 10, 11 | 8 is `external_volumes` |
+| `ActorCrash.worker_pod_uid` | 3 | 2 is `crash_time` |
 | `atepg` migration `supervisor_termination` | 000005 | 000002 is `csi_drivers` |
 
 Before a new fork release, pick the next free numbers above upstream.

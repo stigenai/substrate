@@ -712,14 +712,14 @@ func TestDeleteActor_Running(t *testing.T) {
 
 // Deletes a crashed actor. The response is the actor as read before the
 // delete, marked DELETING, and a later Get fails with NOT_FOUND. The atelet
-// received exactly one Terminate, naming no worker.
+// received exactly one Terminate, naming the worker of the crash.
 func TestDeleteActor_Crashed(t *testing.T) {
 	t.Parallel()
 	h := harness.New(t)
 	as := h.CreateAtespace("team-a")
 	pool := h.CreateWorkerPool("pool1", nil)
 	node := h.Node("a")
-	h.AddWorker(pool, node)
+	w := h.AddWorker(pool, node)
 	ref := harness.ActorRef(h.CrashedActor(as, h.NewTemplate(as, pool)))
 	before := h.GetActor(ref)
 	rec := node.Atelet.RecordCalls()
@@ -737,8 +737,8 @@ func TestDeleteActor_Crashed(t *testing.T) {
 	if _, err := h.Control.GetActor(t.Context(), &ateapi.GetActorRequest{Actor: ref}); status.Code(err) != codes.NotFound {
 		t.Errorf("GetActor after delete = %v, want NotFound", err)
 	}
-	if got := onlyCall[*ateletpb.TerminateRequest](t, rec).GetWorkerPodUid(); got != "" {
-		t.Errorf("Terminate names worker %q, want none", got)
+	if got := onlyCall[*ateletpb.TerminateRequest](t, rec).GetWorkerPodUid(); got != w.Name {
+		t.Errorf("Terminate names worker %q, want %q", got, w.Name)
 	}
 }
 
@@ -939,7 +939,7 @@ func TestDeleteActor_VolumeDeleteFails(t *testing.T) {
 
 // Deletes an actor with an external volume crashed by the removal of its
 // worker. The request succeeds (OK): the atelet received exactly one
-// Terminate, naming no worker, and the volume is detached from the node the
+// Terminate, naming the worker of the crash, and the volume is detached from the node the
 // actor was assigned to and deleted, so the volume plugin holds no volumes.
 func TestDeleteActor_WorkerRemovedDetachesVolume(t *testing.T) {
 	t.Parallel()
@@ -958,8 +958,8 @@ func TestDeleteActor_WorkerRemovedDetachesVolume(t *testing.T) {
 	if _, err := h.Control.DeleteActor(t.Context(), &ateapi.DeleteActorRequest{Actor: ref}); err != nil {
 		t.Fatalf("DeleteActor: %v", err)
 	}
-	if got := onlyCall[*ateletpb.TerminateRequest](t, rec).GetWorkerPodUid(); got != "" {
-		t.Errorf("Terminate names worker %q, want none", got)
+	if got := onlyCall[*ateletpb.TerminateRequest](t, rec).GetWorkerPodUid(); got != w.Name {
+		t.Errorf("Terminate names worker %q, want %q", got, w.Name)
 	}
 	if diff := cmp.Diff([]harness.Volume{}, h.Volumes.List()); diff != "" {
 		t.Errorf("volumes after delete (-want +got):\n%s", diff)
@@ -1148,7 +1148,7 @@ func TestResumeActor_RestoreFails(t *testing.T) {
 	wantActor := mutated(actorBefore, func(a *ateapi.Actor) {
 		a.Status.State = ateapi.ActorState_ACTOR_STATE_CRASHED
 		a.Status.AssignedNode = node.Name
-		a.Status.Crash = &ateapi.ActorCrash{}
+		a.Status.Crash = &ateapi.ActorCrash{WorkerPodUid: w.Name}
 	})
 	ignoreCrashDetails := protocmp.IgnoreFields(&ateapi.ActorCrash{}, "crash_time", "message")
 	crashed := h.GetActor(ref)
@@ -1391,7 +1391,7 @@ func TestResumeActor_LocalRestoreFails(t *testing.T) {
 	}
 	want := mutated(before, func(a *ateapi.Actor) {
 		a.Status.State = ateapi.ActorState_ACTOR_STATE_CRASHED
-		a.Status.Crash = &ateapi.ActorCrash{}
+		a.Status.Crash = &ateapi.ActorCrash{WorkerPodUid: w.Name}
 	})
 	ignoreCrashDetails := protocmp.IgnoreFields(&ateapi.ActorCrash{}, "crash_time", "message")
 	crashed := h.GetActor(ref)
@@ -1664,7 +1664,7 @@ func TestResumeActor_RetryWorkerDrained(t *testing.T) {
 	want := mutated(before, func(a *ateapi.Actor) {
 		a.Status.State = ateapi.ActorState_ACTOR_STATE_CRASHED
 		a.Status.WorkerAssignment = nil
-		a.Status.Crash = &ateapi.ActorCrash{Message: "resume failed: assigned worker is draining"}
+		a.Status.Crash = &ateapi.ActorCrash{WorkerPodUid: w.Name, Message: "resume failed: assigned worker is draining"}
 	})
 	ignoreCrashTime := protocmp.IgnoreFields(&ateapi.ActorCrash{}, "crash_time")
 	if diff := cmp.Diff(want, h.GetActor(ref), protocmp.Transform(), ignoreVersion, ignoreUpdateTime, ignoreCrashTime); diff != "" {
@@ -1689,7 +1689,7 @@ func TestResumeActor_RetryWorkerRemoved(t *testing.T) {
 	want := mutated(before, func(a *ateapi.Actor) {
 		a.Status.State = ateapi.ActorState_ACTOR_STATE_CRASHED
 		a.Status.WorkerAssignment = nil
-		a.Status.Crash = &ateapi.ActorCrash{Message: "resume failed: worker pod went away while hosting the actor"}
+		a.Status.Crash = &ateapi.ActorCrash{WorkerPodUid: w.Name, Message: "resume failed: worker pod went away while hosting the actor"}
 	})
 	ignoreCrashTime := protocmp.IgnoreFields(&ateapi.ActorCrash{}, "crash_time")
 	if diff := cmp.Diff(want, h.GetActor(ref), protocmp.Transform(), ignoreVersion, ignoreUpdateTime, ignoreCrashTime); diff != "" {
@@ -1733,7 +1733,7 @@ func TestResumeActor_RetryWorkerIneligible(t *testing.T) {
 	want := mutated(before, func(a *ateapi.Actor) {
 		a.Status.State = ateapi.ActorState_ACTOR_STATE_CRASHED
 		a.Status.WorkerAssignment = nil
-		a.Status.Crash = &ateapi.ActorCrash{Message: "resume failed: assigned worker no longer satisfies the actor's placement constraints"}
+		a.Status.Crash = &ateapi.ActorCrash{WorkerPodUid: w.Name, Message: "resume failed: assigned worker no longer satisfies the actor's placement constraints"}
 	})
 	ignoreCrashTime := protocmp.IgnoreFields(&ateapi.ActorCrash{}, "crash_time")
 	if diff := cmp.Diff(want, h.GetActor(ref), protocmp.Transform(), ignoreVersion, ignoreUpdateTime, ignoreCrashTime); diff != "" {
@@ -1809,7 +1809,7 @@ func assertRefusedForTemplate(t *testing.T, h *harness.Harness, node *harness.No
 	want := mutated(before, func(a *ateapi.Actor) {
 		a.Status.State = ateapi.ActorState_ACTOR_STATE_CRASHED
 		a.Status.WorkerAssignment = nil
-		a.Status.Crash = &ateapi.ActorCrash{Message: "resume failed: actor template no longer matches the recorded supervisor activation"}
+		a.Status.Crash = &ateapi.ActorCrash{WorkerPodUid: w.Name, Message: "resume failed: actor template no longer matches the recorded supervisor activation"}
 	})
 	ignoreCrashTime := protocmp.IgnoreFields(&ateapi.ActorCrash{}, "crash_time")
 	if diff := cmp.Diff(want, h.GetActor(ref), protocmp.Transform(), ignoreVersion, ignoreUpdateTime, ignoreCrashTime); diff != "" {
@@ -2389,7 +2389,7 @@ func TestResumeActor_GoldenSnapshotMissing(t *testing.T) {
 	as := h.CreateAtespace("team-a")
 	pool := h.CreateWorkerPool("pool1", nil)
 	node := h.Node("a")
-	h.AddWorker(pool, node)
+	w := h.AddWorker(pool, node)
 	tmpl := h.NewTemplate(as, pool)
 	golden, err := h.Control.GetTag(t.Context(), &ateapi.GetTagRequest{Tag: tmpl.GetStatus().GetGoldenSnapshotStatus().GetGoldenTag()})
 	if err != nil {
@@ -2410,7 +2410,7 @@ func TestResumeActor_GoldenSnapshotMissing(t *testing.T) {
 	want := mutated(before, func(a *ateapi.Actor) {
 		a.Status.State = ateapi.ActorState_ACTOR_STATE_CRASHED
 		a.Status.AssignedNode = node.Name
-		a.Status.Crash = &ateapi.ActorCrash{}
+		a.Status.Crash = &ateapi.ActorCrash{WorkerPodUid: w.Name}
 	})
 	ignoreCrashDetails := protocmp.IgnoreFields(&ateapi.ActorCrash{}, "crash_time", "message")
 	crashed := h.GetActor(ref)
@@ -2656,7 +2656,7 @@ func TestSuspendActor_CheckpointFails(t *testing.T) {
 		a.Status.WorkerAssignment = nil
 		a.Status.Snapshots = append(a.Status.Snapshots, actorSnapshot(before, latestSnapshot(t, crashed).GetUuid(), 2, "", ateapi.SnapshotStorageState_SNAPSHOT_STORAGE_STATE_PENDING))
 		a.Status.LastAssignedGeneration = 2
-		a.Status.Crash = &ateapi.ActorCrash{}
+		a.Status.Crash = &ateapi.ActorCrash{WorkerPodUid: w.Name}
 	})
 	ignoreCrashDetails := protocmp.IgnoreFields(&ateapi.ActorCrash{}, "crash_time", "message")
 	if diff := cmp.Diff(want, crashed, protocmp.Transform(), ignoreVersion, ignoreUpdateTime, ignoreCrashDetails); diff != "" {
@@ -3653,7 +3653,7 @@ func TestResumeActor_RetryAfterWorkerSelectorChange(t *testing.T) {
 	want := mutated(updated, func(a *ateapi.Actor) {
 		a.Status.State = ateapi.ActorState_ACTOR_STATE_CRASHED
 		a.Status.WorkerAssignment = nil
-		a.Status.Crash = &ateapi.ActorCrash{Message: "resume failed: assigned worker no longer satisfies the actor's placement constraints"}
+		a.Status.Crash = &ateapi.ActorCrash{WorkerPodUid: w1.Name, Message: "resume failed: assigned worker no longer satisfies the actor's placement constraints"}
 	})
 	ignoreCrashTime := protocmp.IgnoreFields(&ateapi.ActorCrash{}, "crash_time")
 	if diff := cmp.Diff(want, h.GetActor(ref), protocmp.Transform(), ignoreVersion, ignoreUpdateTime, ignoreCrashTime); diff != "" {

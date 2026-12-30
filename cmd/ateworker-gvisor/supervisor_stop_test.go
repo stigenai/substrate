@@ -98,6 +98,16 @@ func TestSupervisorStopRequiresRetainedExactActivation(t *testing.T) {
 	}
 }
 
+// A request with no activation gets the ordinary teardown and no
+// acknowledgement. ate-api sends one for a crashed actor.
+func TestSupervisorStopWithoutActivationGivesNoAcknowledgement(t *testing.T) {
+	s, req := supervisorFixture(t)
+	req.Spec.SupervisorActivation = nil
+	if got, err := s.stopSupervisorProcesses(context.Background(), req); err != nil || got != nil {
+		t.Fatalf("stop of a protected actor with no activation = %v, %v, want nil, nil", got, err)
+	}
+}
+
 func TestSupervisorStopMissingKernelProofReturnsNoAcknowledgement(t *testing.T) {
 	s, req := supervisorFixture(t)
 	activation, err := s.stopSupervisorProcesses(context.Background(), req)

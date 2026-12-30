@@ -2122,10 +2122,10 @@ func (s *Atelet) Terminate(ctx context.Context, req *ateletpb.TerminateRequest) 
 // terminateWorkloadOnWorker tears the workload down on the worker hosting it.
 //
 // A Terminate can legitimately arrive with no worker to tear down: none named,
-// because the actor no longer holds a worker (the delete or revert of a
-// suspended or crashed actor), or one named that is gone, its worker pod
-// deleted, evicted, or its node drained. Either way the actor's state is still
-// on the node, so the teardown is skipped rather than failing the RPC and
+// for the delete or revert of a suspended actor or of a crashed actor that
+// records no worker, or one named that is gone, its worker pod deleted,
+// evicted, or its node drained. Either way the actor's state is still on the
+// node, so the teardown is skipped rather than failing the RPC and
 // leaving the actor state behind.
 //
 // A worker that is present but rejects the call still fails: that is a live
@@ -2134,8 +2134,8 @@ func (s *Atelet) Terminate(ctx context.Context, req *ateletpb.TerminateRequest) 
 func (s *Atelet) terminateWorkloadOnWorker(ctx context.Context, req *ateletpb.TerminateRequest, actorRef resources.ActorRef, actorUID string) (*ateapi.SupervisorTerminationAck, error) {
 	workerPodUID := req.GetWorkerPodUid()
 	if workerPodUID == "" {
-		// No worker named: the actor has no worker pod left, only state on
-		// this node, such as a suspended or crashed actor's on delete or revert.
+		// No worker named: only the actor's state on this node is left, such
+		// as a suspended actor's on delete or revert.
 		slog.InfoContext(ctx, "no worker named during terminate; reclaiming the actor's node state without a sandbox teardown",
 			slog.Any("actor", actorRef), slog.String("actorUID", actorUID))
 		return nil, nil

@@ -143,6 +143,9 @@ func crashActor(ctx context.Context, st crashActorStore, actorRef resources.Acto
 		toUpdate.Status.State = ateapi.ActorState_ACTOR_STATE_CRASHED
 		if !wasAlreadyCrashed {
 			toUpdate.Status.Crash = newActorCrash(opName, message)
+			// The only record of the worker after the release below. Revert
+			// and delete use it to stop a sandbox that stayed there.
+			toUpdate.Status.Crash.WorkerPodUid = toUpdate.GetStatus().GetWorkerAssignment().GetWorkerPodUid()
 		}
 
 		// In-progress snapshot entries in Status.Snapshots are kept so a later

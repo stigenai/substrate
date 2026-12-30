@@ -712,14 +712,14 @@ func TestDeleteActor_Running(t *testing.T) {
 
 // Deletes a crashed actor. The response is the actor as read before the
 // delete, marked DELETING, and a later Get fails with NOT_FOUND. The atelet
-// received exactly one Terminate, naming no worker.
+// received exactly one Terminate, naming the worker of the crash.
 func TestDeleteActor_Crashed(t *testing.T) {
 	t.Parallel()
 	h := harness.New(t)
 	as := h.CreateAtespace("team-a")
 	pool := h.CreateWorkerPool("pool1", nil)
 	node := h.Node("a")
-	h.AddWorker(pool, node)
+	w := h.AddWorker(pool, node)
 	ref := harness.ActorRef(h.CrashedActor(as, h.NewTemplate(as, pool)))
 	before := h.GetActor(ref)
 	rec := node.Atelet.RecordCalls()
@@ -737,8 +737,8 @@ func TestDeleteActor_Crashed(t *testing.T) {
 	if _, err := h.Control.GetActor(t.Context(), &ateapi.GetActorRequest{Actor: ref}); status.Code(err) != codes.NotFound {
 		t.Errorf("GetActor after delete = %v, want NotFound", err)
 	}
-	if got := onlyCall[*ateletpb.TerminateRequest](t, rec).GetWorkerPodUid(); got != "" {
-		t.Errorf("Terminate names worker %q, want none", got)
+	if got := onlyCall[*ateletpb.TerminateRequest](t, rec).GetWorkerPodUid(); got != w.Name {
+		t.Errorf("Terminate names worker %q, want %q", got, w.Name)
 	}
 }
 
@@ -939,7 +939,7 @@ func TestDeleteActor_VolumeDeleteFails(t *testing.T) {
 
 // Deletes an actor with an external volume crashed by the removal of its
 // worker. The request succeeds (OK): the atelet received exactly one
-// Terminate, naming no worker, and the volume is detached from the node the
+// Terminate, naming the worker of the crash, and the volume is detached from the node the
 // actor was assigned to and deleted, so the volume plugin holds no volumes.
 func TestDeleteActor_WorkerRemovedDetachesVolume(t *testing.T) {
 	t.Parallel()
@@ -958,8 +958,8 @@ func TestDeleteActor_WorkerRemovedDetachesVolume(t *testing.T) {
 	if _, err := h.Control.DeleteActor(t.Context(), &ateapi.DeleteActorRequest{Actor: ref}); err != nil {
 		t.Fatalf("DeleteActor: %v", err)
 	}
-	if got := onlyCall[*ateletpb.TerminateRequest](t, rec).GetWorkerPodUid(); got != "" {
-		t.Errorf("Terminate names worker %q, want none", got)
+	if got := onlyCall[*ateletpb.TerminateRequest](t, rec).GetWorkerPodUid(); got != w.Name {
+		t.Errorf("Terminate names worker %q, want %q", got, w.Name)
 	}
 	if diff := cmp.Diff([]harness.Volume{}, h.Volumes.List()); diff != "" {
 		t.Errorf("volumes after delete (-want +got):\n%s", diff)

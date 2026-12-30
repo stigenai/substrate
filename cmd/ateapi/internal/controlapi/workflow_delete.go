@@ -166,9 +166,15 @@ func (w *ActorWorkflow) terminateAtelet(ctx context.Context, actorRef resources.
 		return nil, nil
 	}
 
-	// An actor names a worker only while the worker holds its assignment, so
-	// with no worker named there is no workload to terminate, only node state.
+	// An actor names a worker only while the worker holds its assignment. A
+	// crash releases it, but a sandbox can stay on that worker, such as after a
+	// Restore whose reply was lost, so the crash record names the worker.
 	workerPodUID := actor.GetStatus().GetWorkerAssignment().GetWorkerPodUid()
+	crashWorkerPodUID := ""
+	if actor.GetStatus().GetWorkerAssignment() == nil {
+		crashWorkerPodUID = actor.GetStatus().GetCrash().GetWorkerPodUid()
+		workerPodUID = crashWorkerPodUID
+	}
 
 	conn, err := w.dialer.DialForAteletOnNode(nodeName)
 	if errors.Is(err, ErrNoAteletOnNode) {
@@ -218,6 +224,12 @@ func (w *ActorWorkflow) terminateAtelet(ctx context.Context, actorRef resources.
 		// The fallback spec carries the external volumes still recorded for
 		// the actor, so atelet can unmount them on the node.
 		workloadSpec = fallbackWorkloadSpec(actor, volumes)
+	}
+	if crashWorkerPodUID != "" {
+		// A worker refuses an activation that does not match the one it hosts,
+		// or when it hosts none. Without one it stops the sandbox and gives no
+		// acknowledgement.
+		workloadSpec.SupervisorActivation = nil
 	}
 
 	req := &ateletpb.TerminateRequest{

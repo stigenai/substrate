@@ -27,13 +27,16 @@ import (
 // the leaf is empty or gone.
 func TestKillLeafUnderWithoutCgroupKill(t *testing.T) {
 	for _, tc := range []struct {
-		name    string
-		events  string // empty: no leaf
-		wantErr bool
+		name   string
+		events string // empty: no leaf
+		// unreadable makes cgroup.events a dir, so that the read fails.
+		unreadable bool
+		wantErr    bool
 	}{
 		{name: "populated", events: "populated 1\n", wantErr: true},
 		{name: "empty", events: "populated 0\n"},
 		{name: "missing leaf"},
+		{name: "unreadable events", unreadable: true, wantErr: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			root := t.TempDir()
@@ -43,6 +46,11 @@ func TestKillLeafUnderWithoutCgroupKill(t *testing.T) {
 					t.Fatal(err)
 				}
 				if err := os.WriteFile(filepath.Join(leaf, "cgroup.events"), []byte(tc.events), 0o644); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if tc.unreadable {
+				if err := os.MkdirAll(filepath.Join(root, "actor", "cgroup.events"), 0o755); err != nil {
 					t.Fatal(err)
 				}
 			}

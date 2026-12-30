@@ -1385,6 +1385,13 @@ message ActorCrash {
   //
   // +k8s:optional
   google.protobuf.Timestamp crash_time = 2;
+
+  // worker_pod_uid is the Kubernetes UID of the worker pod that the Actor held
+  // when it crashed. It is empty if the Actor held none.
+  //
+  // +k8s:optional
+  // +k8s:format=k8s-uuid
+  string worker_pod_uid = 3;
 }
 
 // WorkerAssignment points at the Worker currently hosting an Actor.

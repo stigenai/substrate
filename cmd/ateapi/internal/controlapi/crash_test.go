@@ -279,6 +279,10 @@ func TestCrashActor_RecordsCrash(t *testing.T) {
 	if got := crash.GetCrashTime().AsTime(); got.Before(before) || got.After(time.Now()) {
 		t.Errorf("Crash.CrashTime = %v, want between %v and now", got, before)
 	}
+	// seedActor assigns the worker "uid", which the crash releases.
+	if got := crash.GetWorkerPodUid(); got != "uid" {
+		t.Errorf("Crash.WorkerPodUid = %q, want %q", got, "uid")
+	}
 
 	// Crashing an already-crashed actor, as a concurrent crash does, keeps the first crash.
 	if err := crashActor(ctx, st, actorRef, ateattr.OperationResume, crashMessageWorkerIneligible); err != nil {
@@ -290,6 +294,28 @@ func TestCrashActor_RecordsCrash(t *testing.T) {
 	}
 	if diff := cmp.Diff(crash, second.GetStatus().GetCrash(), protocmp.Transform()); diff != "" {
 		t.Errorf("Crash after re-crash differs from the first crash (-want +got):\n%s", diff)
+	}
+}
+
+func TestCrashActor_NoWorkerToRecord(t *testing.T) {
+	ctx := context.Background()
+	st, cleanup := storetest.SetupTestStore(t)
+	defer cleanup()
+	actorRef := resources.ActorRef{Atespace: "team-a", Name: "actor-1"}
+	storetest.MustCreateActor(t, ctx, st, &ateapi.Actor{
+		Metadata: &ateapi.ResourceMetadata{Name: actorRef.Name, Atespace: actorRef.Atespace},
+		Status:   &ateapi.ActorStatus{State: ateapi.ActorState_ACTOR_STATE_RESUMING},
+	})
+
+	if err := crashActor(ctx, st, actorRef, ateattr.OperationResume, "test crash"); err != nil {
+		t.Fatalf("crashActor() = %v, want nil", err)
+	}
+	actor, err := st.GetActor(ctx, actorRef)
+	if err != nil {
+		t.Fatalf("GetActor: %v", err)
+	}
+	if got := actor.GetStatus().GetCrash().GetWorkerPodUid(); got != "" {
+		t.Errorf("Crash.WorkerPodUid = %q, want empty", got)
 	}
 }
 

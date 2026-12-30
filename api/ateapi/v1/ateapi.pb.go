@@ -3341,7 +3341,13 @@ type ActorCrash struct {
 	// crash_time is when the Actor entered CRASHED.
 	//
 	// +k8s:optional
-	CrashTime     *timestamppb.Timestamp `protobuf:"bytes,2,opt,name=crash_time,json=crashTime,proto3" json:"crash_time,omitempty"`
+	CrashTime *timestamppb.Timestamp `protobuf:"bytes,2,opt,name=crash_time,json=crashTime,proto3" json:"crash_time,omitempty"`
+	// worker_pod_uid is the Kubernetes UID of the worker pod that the Actor held
+	// when it crashed. It is empty if the Actor held none.
+	//
+	// +k8s:optional
+	// +k8s:format=k8s-uuid
+	WorkerPodUid  string `protobuf:"bytes,3,opt,name=worker_pod_uid,json=workerPodUid,proto3" json:"worker_pod_uid,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -3388,6 +3394,13 @@ func (x *ActorCrash) GetCrashTime() *timestamppb.Timestamp {
 		return x.CrashTime
 	}
 	return nil
+}
+
+func (x *ActorCrash) GetWorkerPodUid() string {
+	if x != nil {
+		return x.WorkerPodUid
+	}
+	return ""
 }
 
 // WorkerAssignment points at the Worker currently hosting an Actor.
@@ -13473,12 +13486,13 @@ const file_api_ateapi_v1_ateapi_proto_rawDesc = "" +
 	" ReadSupervisorTerminationRequest\x124\n" +
 	"\x05actor\x18\x01 \x01(\v2\x1e.substrate.ateapi.v1.ObjectRefR\x05actor\x12\x1b\n" +
 	"\tactor_uid\x18\x02 \x01(\tR\bactorUid\x12#\n" +
-	"\ractivation_id\x18\x03 \x01(\tR\factivationId\"a\n" +
+	"\ractivation_id\x18\x03 \x01(\tR\factivationId\"\x87\x01\n" +
 	"\n" +
 	"ActorCrash\x12\x18\n" +
 	"\amessage\x18\x01 \x01(\tR\amessage\x129\n" +
 	"\n" +
-	"crash_time\x18\x02 \x01(\v2\x1a.google.protobuf.TimestampR\tcrashTime\"\xf0\x03\n" +
+	"crash_time\x18\x02 \x01(\v2\x1a.google.protobuf.TimestampR\tcrashTime\x12$\n" +
+	"\x0eworker_pod_uid\x18\x03 \x01(\tR\fworkerPodUid\"\xf0\x03\n" +
 	"\x10WorkerAssignment\x126\n" +
 	"\x06worker\x18\x06 \x01(\v2\x1e.substrate.ateapi.v1.ObjectRefR\x06worker\x12)\n" +
 	"\x10worker_namespace\x18\x01 \x01(\tR\x0fworkerNamespace\x12\x1f\n" +

@@ -434,6 +434,17 @@ new files have no entry: `aws`, `static-worker` and `layerfs-e2e`.
   The helpers now use `e2e.ResumeActorAwaitCapacity`.
 - **Remove when:** upstream merges it.
 
+### egress-dns-refresh
+
+- **Status:** `merged`
+- **Upstream files:** `manifests/ate-install/atenet-egress.yaml` and
+  `cmd/ate-setup/internal/steps/egress_dns_test.go`.
+- **Reason:** Envoy caches a resolver error (timeout, SERVFAIL) for 60 s, then
+  answers 503. The egress DNS cache now caches it for 1 s to 5 s. Upstream
+  `main` has the settings (agent-substrate/substrate#4584, commit a66c590e79),
+  but no upstream release has them yet.
+- **Remove when:** the stack moves to an upstream tag with a66c590e79.
+
 ## Proto fields and migrations
 
 Upstream v1.1.0 took numbers that the fork used on v1.0.1. The fork now uses:

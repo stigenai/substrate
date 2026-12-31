@@ -3332,7 +3332,7 @@ func TestValidateAssignedWorker_RuntimeFallback(t *testing.T) {
 			ActorUid: resumingActor.GetMetadata().GetUid(),
 		})
 
-		w := &ActorWorkflow{gates: testGates, store: st, scheduler: scheduling.New(nil)}
+		w := &ActorWorkflow{gates: testGates, store: st, scheduler: scheduling.New(nil), dialer: newNodeAteletDialer(t, &capturingAtelet{})}
 		_, err := w.validateAssignedWorker(ctx, resources.ActorRef{Atespace: "team-a", Name: "id1"}, resumingActor, &ateapi.ActorTemplate{})
 		if got := apierror.Code(err); got != codes.Aborted {
 			t.Fatalf("validateAssignedWorker() = %v, want Aborted", err)

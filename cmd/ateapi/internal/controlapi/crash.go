@@ -222,8 +222,8 @@ func commitCrash(ctx context.Context, st crashActorStore, actorRef resources.Act
 		toUpdate.Status.State = ateapi.ActorState_ACTOR_STATE_CRASHED
 		if !wasAlreadyCrashed {
 			toUpdate.Status.Crash = newActorCrash(opName, message)
-			// The only record of the worker after the release below. Revert
-			// and delete use it to stop a sandbox that stayed there.
+			// The only record of the worker after the release below. The stop
+			// that follows a crash uses it, and so do revert and delete.
 			toUpdate.Status.Crash.WorkerPodUid = toUpdate.GetStatus().GetWorkerAssignment().GetWorkerPodUid()
 		}
 

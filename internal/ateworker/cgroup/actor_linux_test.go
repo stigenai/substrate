@@ -60,7 +60,7 @@ func TestActorLeafStartsProcessesInside(t *testing.T) {
 }
 
 // Killing the leaf takes down everything in it, and leaves it removable.
-func TestKillActorLeaf(t *testing.T) {
+func TestKillLeafUnder(t *testing.T) {
 	roottest.Require(t, "creates cgroups")
 	root := ownCgroup(t)
 	leaf, err := openActorLeaf(root, "cgroup-kill-test", 0, 0)

@@ -427,7 +427,9 @@ func (s *AteWorkerService) coldBootActor(ctx context.Context, p actorBootParams)
 			}
 			// Kill what is left in the actor's leaf and clear its sandbox
 			// state, so unhostActor can remove the leaf.
-			s.cleanupSandboxState(cleanupCtx, actorUID)
+			if err := s.cleanupSandboxState(cleanupCtx, actorUID); err != nil {
+				slog.WarnContext(cleanupCtx, "Keeping the sandbox dirs after Run failure", slog.Any("err", err))
+			}
 			// Detach any bundle rootfs overlays mounted by buildActorContainers
 			// before the failure, mirroring teardownActor's cleanup.
 			if err := imagecache.UnmountBundlesUnder(p.actorDirs.GetOciBundleDir()); err != nil {
@@ -439,7 +441,9 @@ func (s *AteWorkerService) coldBootActor(ctx context.Context, p actorBootParams)
 	// Clean stale per-sandbox state before anything touches the host upper dir.
 	// Also  create the runtime dir for the sockets.
 
-	s.cleanupSandboxState(ctx, actorUID)
+	if err := s.cleanupSandboxState(ctx, actorUID); err != nil {
+		return err
+	}
 	if err := os.MkdirAll(kata.VMDir(actorUID), 0o700); err != nil {
 		return fmt.Errorf("while creating VM dir: %w", err)
 	}

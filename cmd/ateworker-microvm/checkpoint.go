@@ -546,12 +546,12 @@ func (s *AteWorkerService) teardownActor(ctx context.Context, id string, actorDi
 	// it also drops the merged rootfs overlay mounts, which MUST come before
 	// the upper-dir removal below (removing a live overlay's upperdir would
 	// corrupt the mount rather than delete the files).
-	s.cleanupSandboxState(ctx, id)
-
-	// Remove the rootfs upper dir: ateworker owns it — atelet's actor-dir reset
-	// doesn't know it — and its absence is what marks a worker as holding no
-	// disk-backed upper. Runs after the checkpoint tar, which is already on disk.
-	if err := imagecache.RemoveAllWritable(rootfsUpperDir(actorDirs)); err != nil {
+	if err := s.cleanupSandboxState(ctx, id); err != nil {
+		errs = append(errs, err)
+	} else if err := imagecache.RemoveAllWritable(rootfsUpperDir(actorDirs)); err != nil {
+		// ateworker owns the rootfs upper dir — atelet's actor-dir reset
+		// doesn't know it — and its absence is what marks a worker as holding no
+		// disk-backed upper. Runs after the checkpoint tar, which is already on disk.
 		slog.WarnContext(ctx, "Failed to remove rootfs upper dir", slog.String("actorUID", id), slog.Any("err", err))
 	}
 
@@ -609,7 +609,11 @@ func (s *AteWorkerService) endPreviousActivation(ctx context.Context, actorUID s
 			s.readFinal(ctx, old)
 		}
 		if err := s.teardownActor(ctx, actorUID, actorDirs, ra); err != nil {
-			return fmt.Errorf("while stopping the actor's previous micro-VM: %w", err)
+			// The caller returns on this error, so free the worker slot here.
+			if old != nil {
+				s.recordFinal(ctx, old)
+			}
+			return errors.Join(fmt.Errorf("while stopping the actor's previous micro-VM: %w", err), s.unhostActor(ctx, actorUID))
 		}
 	}
 	if old != nil {

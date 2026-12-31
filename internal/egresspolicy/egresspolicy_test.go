@@ -17,6 +17,7 @@ package egresspolicy
 import (
 	"net/netip"
 	"slices"
+	"strings"
 	"testing"
 
 	"go.ate.dev/substrate/api/ateapi/v1"
@@ -728,8 +729,9 @@ func TestCheckExactPath(t *testing.T) {
 		"/a/.%E2%80%8B./b", "/a/.%C2%AD./b", "/a/.%EF%BB%BF./b", "/a/.%E2%80%AE./b", "/a/.%CD%8F./b", "/a/.%EF%B8%8F./b",
 	} {
 		t.Run("reject "+path, func(t *testing.T) {
-			if err := CheckExactPath(path); err == nil {
-				t.Errorf("CheckExactPath(%q) = nil, want an error", path)
+			err := CheckExactPath(path)
+			if err == nil || !strings.Contains(err.Error(), "format character or default-ignorable character") {
+				t.Errorf("CheckExactPath(%q) = %v, want an error that names the denied characters", path, err)
 			}
 		})
 	}

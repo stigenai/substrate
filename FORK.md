@@ -363,6 +363,15 @@ new files have no entry: `aws`, `static-worker` and `layerfs-e2e`.
 - **Remove when:** the fork's default branch is `main`, or upstream saves caches
   from the default branch.
 
+### ci-govulncheck
+
+- **Status:** `fork-only`
+- **Upstream files:** `.github/workflows/govulncheck.yaml`.
+- **Reason:** upstream runs govulncheck on a push to `main` only. The fork uses
+  `stigenai/main`, so only the weekly schedule scanned it. The workflow now also
+  runs on a push to `stigenai/main`.
+- **Remove when:** the fork's default branch is `main`.
+
 ### pgx-bump
 
 - **Status:** `merged`

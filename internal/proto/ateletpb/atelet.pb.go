@@ -2074,7 +2074,7 @@ func (x *TerminateRequest) GetSpec() *WorkloadSpec {
 
 type StopWorkloadRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// The UID of the worker pod whose the worker hosts the actor.
+	// The UID of the worker pod that hosts the actor.
 	//
 	// +k8s:required
 	// +k8s:format=k8s-uuid

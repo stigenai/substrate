@@ -579,7 +579,7 @@ message TerminateRequest {
 }
 
 message StopWorkloadRequest {
-  // The UID of the worker pod whose the worker hosts the actor.
+  // The UID of the worker pod that hosts the actor.
   //
   // +k8s:required
   // +k8s:format=k8s-uuid

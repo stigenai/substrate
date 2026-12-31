@@ -17,6 +17,7 @@ package egresspolicy
 import (
 	"net/netip"
 	"slices"
+	"strings"
 	"testing"
 
 	"go.ate.dev/substrate/api/ateapi/v1"
@@ -659,6 +660,9 @@ func TestEvaluateRequestUnsafePaths(t *testing.T) {
 		"/%EF%BD%9Aach-source/x", "/stigenai/%E2%80%A5/x", "/stigenai/e%CC%81",
 		"/a%00b", "/stigenai/%00/x", "/stigenai/%0a/x", "/stigenai/%0D%0A", "/stigenai/%1f", "/stigenai/%7f", "/stigenai/%C2%85",
 		"/stigenai/．．/x", "/stigenai/a\x00b",
+		"/zach-source/.%E2%80%8B./x", "/zach-source/.%C2%AD./x", "/zach-source/.%EF%BB%BF./x", "/zach-source/.%E2%80%AE./x",
+		"/zach-source/%E2%80%8B../x", "/stigenai/.%E2%80%8B./zach-source/x", "/stigenai/a%E2%80%8Bb", "/zach-source/.\u200b./x",
+		"/zach-source/.%CD%8F./x", "/zach-source/.%EF%B8%8F./x",
 	}
 	for _, path := range paths {
 		t.Run(path, func(t *testing.T) {
@@ -669,7 +673,8 @@ func TestEvaluateRequestUnsafePaths(t *testing.T) {
 	}
 	safe := []string{"/stigenai/x..y", "/stigenai/..x/y", "/stigenai/a.b/c", "/stigenai/x?p=../..", "/stigenai/x?p=%2f",
 		"/stigenai/a%20b", "/stigenai/user%40example.com", "/stigenai/a%2Cb", "/stigenai/x%3Fy", "/stigenai/%E2%82%AC", "/stigenai/x?p=%252e%252e;..",
-		"/stigenai/caf%C3%A9", "/stigenai/%E6%97%A5%E6%9C%AC", "/stigenai/x?p=%00%EF%BC%8E"}
+		"/stigenai/caf%C3%A9", "/stigenai/%E6%97%A5%E6%9C%AC", "/stigenai/x?p=%00%EF%BC%8E",
+		"/stigenai/%F0%9F%9A%80", "/stigenai/x?p=.%E2%80%8B."}
 	for _, path := range safe {
 		t.Run("safe "+path, func(t *testing.T) {
 			if got := mustCompile(t, policy(all, zs)).EvaluateRequest(atPath("github.com", path), true); !got.Allowed || got.RuleIndex != 0 {
@@ -721,10 +726,12 @@ func TestCheckExactPath(t *testing.T) {
 		"/a/%2e%2e/b", "/a/%2E./b", "/a%2fb", "/a%2Fb", "/a%5cb", `/a\b`,
 		"/a;b", "/a/..;/b", "/a/%252e%252e/b", "/a%25b", "/a%41", "/a/%", "/a/%zz", "/a/%c0%ae",
 		"/a/%EF%BC%8E%EF%BC%8E/b", "/a%00b", "/a%0a", "/a%7f", "/a/%C2%85", "/a/．",
+		"/a/.%E2%80%8B./b", "/a/.%C2%AD./b", "/a/.%EF%BB%BF./b", "/a/.%E2%80%AE./b", "/a/.%CD%8F./b", "/a/.%EF%B8%8F./b",
 	} {
 		t.Run("reject "+path, func(t *testing.T) {
-			if err := CheckExactPath(path); err == nil {
-				t.Errorf("CheckExactPath(%q) = nil, want an error", path)
+			err := CheckExactPath(path)
+			if err == nil || !strings.Contains(err.Error(), "format character or default-ignorable character") {
+				t.Errorf("CheckExactPath(%q) = %v, want an error that names the denied characters", path, err)
 			}
 		})
 	}

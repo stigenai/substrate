@@ -371,9 +371,10 @@ case sensitive. The longest matching prefix decides. A request whose path
 has a `.` or `..` segment, a `;`, a backslash, a malformed escape, an escape
 of a letter, digit, `-`, `.`, `_` or `~`, an escape of `%`, `/`, `\` or `;`
 (so `%2e`, `%2f`, `%5c`, `%3b` and `%25`), an escape that decodes to
-invalid UTF-8, or a decoded path that NFKC changes or that holds a control
-character (so `%EF%BC%8E`, a fullwidth `.`, and `%00`) is denied when a rule with prefixes covers its host and port, because the origin
-could read it as a different path. Rules for one host and port must not share
+invalid UTF-8, or a decoded path that NFKC changes or that holds a control,
+format or default-ignorable character (so `%EF%BC%8E`, a fullwidth `.`,
+`%E2%80%8B`, a zero-width space, and `%00`) is denied when a rule with
+prefixes covers its host and port, because the origin could read it as a different path. Rules for one host and port must not share
 a prefix. The TLS connection is allowed when any `https` rule covers its
 server name, so a path that no rule covers is denied per request.
 
@@ -384,8 +385,8 @@ sensitive. An exact match beats any prefix. A rule can have both lists, and
 either one can match. Each entry must start with `/`. It must not hold `?`,
 `#`, `;`, a backslash, a `.` or `..` segment, a malformed escape, an escape of
 an unreserved byte or of `%`, `/`, `\` or `;`, an escape that decodes to
-invalid UTF-8, or a decoded path that NFKC changes or that holds a control
-character. Escapes such as `%20` and `%40` are allowed. The same rules deny an unsafe request path as for prefixes. Rules for one host
+invalid UTF-8, or a decoded path that NFKC changes or that holds a control,
+format or default-ignorable character. Escapes such as `%20` and `%40` are allowed. The same rules deny an unsafe request path as for prefixes. Rules for one host
 and port must not share an exact path.
 
 Paths and path prefixes select which credential is sent. They are not an

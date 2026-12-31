@@ -477,7 +477,7 @@ message MintActorCertificateResponse {
 // authenticates with its k8s pod identity mTLS certificate.
 //
 // atelet runs at most one Run, Restore, Checkpoint, PromoteSnapshot,
-// DetachActor, or Terminate of an actor at a time. A call waits for the one in
+// DetachActor, StopWorkload, or Terminate of an actor at a time. A call waits for the one in
 // progress, up to the call's deadline.
 service Atelet {
   // Run tells atelet to create a new containerized workload from scratch on a
@@ -533,6 +533,12 @@ service Atelet {
   // Terminate tells atelet to terminate/kill any running workload for an actor,
   // unmount its volumes, and clean up actor state on the node.
   rpc Terminate(TerminateRequest) returns (TerminateResponse) {}
+
+  // StopWorkload stops the sandbox of an actor on a worker and keeps the
+  // actor's state on the node: its local snapshots, uploads, volumes and
+  // directories. ate-api-server calls it after it crashes an actor. Terminate
+  // removes the state later.
+  rpc StopWorkload(StopWorkloadRequest) returns (StopWorkloadResponse) {}
 }
 
 message TerminateRequest {
@@ -571,6 +577,44 @@ message TerminateRequest {
   // +k8s:optional
   WorkloadSpec spec = 7;
 }
+
+message StopWorkloadRequest {
+  // The UID of the worker pod whose the worker hosts the actor.
+  //
+  // +k8s:required
+  // +k8s:format=k8s-uuid
+  string worker_pod_uid = 1;
+
+  // +k8s:required
+  // +k8s:format=k8s-short-name
+  string atespace = 2;
+
+  // +k8s:required
+  // +k8s:format=k8s-short-name
+  string actor_name = 3;
+
+  // +k8s:required
+  // +k8s:format=k8s-uuid
+  string actor_uid = 4;
+
+  // The template identity is carried for metrics attribution.
+  //
+  // +k8s:optional
+  // +k8s:format=k8s-short-name
+  string actor_template_atespace = 5;
+
+  // +k8s:optional
+  // +k8s:format=k8s-short-name
+  string actor_template_name = 6;
+
+  // A nil spec is tolerated, as in TerminateRequest. atelet refuses a spec with
+  // a supervisor activation.
+  //
+  // +k8s:optional
+  WorkloadSpec spec = 7;
+}
+
+message StopWorkloadResponse {}
 
 message TerminateResponse {
   // Set when the worker stopped a protected supervisor activation.

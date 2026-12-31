@@ -1123,8 +1123,8 @@ func TestResumeActor_ValidationError(t *testing.T) {
 // assignment, still assigned to the worker's node. Its status.crash is set: a
 // message naming the atelet Restore and the atelet's error, and a crash time.
 // It is otherwise unchanged. The worker is left with no allocation and no
-// assignments, and the atelet runs no sandbox. The resume retries while
-// ate-api catches up.
+// assignments. The atelet receives a Restore and then a StopWorkload, and runs
+// no sandbox. The resume retries while ate-api catches up.
 func TestResumeActor_RestoreFails(t *testing.T) {
 	t.Parallel()
 	h := harness.New(t)
@@ -1169,7 +1169,7 @@ func TestResumeActor_RestoreFails(t *testing.T) {
 	if diff := cmp.Diff(&ateapi.ListWorkerActorAssignmentsResponse{}, assignments, protocmp.Transform()); diff != "" {
 		t.Errorf("worker assignments after a failed Restore (-want +got):\n%s", diff)
 	}
-	assertCalls(t, rec, harness.AteletRestore)
+	assertCalls(t, rec, harness.AteletRestore, harness.AteletStopWorkload)
 	if diff := cmp.Diff([]harness.Sandbox{}, node.Atelet.Sandboxes()); diff != "" {
 		t.Errorf("sandboxes after a failed Restore (-want +got):\n%s", diff)
 	}
@@ -1793,7 +1793,8 @@ func remakeTemplate(t *testing.T, h *harness.Harness, pool *harness.WorkerPool, 
 }
 
 // assertRefusedForTemplate resumes before, which is RESUMING, and checks that
-// ate-api crashes it for its changed template without a call to the atelet.
+// ate-api crashes it for its changed template. The only atelet call is the
+// StopWorkload that follows the crash.
 func assertRefusedForTemplate(t *testing.T, h *harness.Harness, node *harness.Node, before *ateapi.Actor) {
 	t.Helper()
 	ref := harness.ActorRef(before)
@@ -1805,7 +1806,7 @@ func assertRefusedForTemplate(t *testing.T, h *harness.Harness, node *harness.No
 	if status.Code(err) != codes.FailedPrecondition {
 		t.Errorf("ResumeActor after the template was made again = %v, want FailedPrecondition", err)
 	}
-	assertCalls(t, rec)
+	assertCalls(t, rec, harness.AteletStopWorkload)
 	want := mutated(before, func(a *ateapi.Actor) {
 		a.Status.State = ateapi.ActorState_ACTOR_STATE_CRASHED
 		a.Status.WorkerAssignment = nil
@@ -1850,8 +1851,8 @@ func TestResumeActor_RetrySupervisor(t *testing.T) {
 // name and spec, and the actor is resumed again. The request fails with
 // FAILED_PRECONDITION, the actor becomes CRASHED with no worker assignment and
 // a crash message naming the template change, its worker is released, and the
-// atelet receives no call. A revert and a resume then succeed (OK), and the
-// actor is RUNNING with a new activation for the new template.
+// atelet receives only a StopWorkload. A revert and a resume then succeed (OK),
+// and the actor is RUNNING with a new activation for the new template.
 func TestResumeActor_RetrySupervisorTemplateRemade(t *testing.T) {
 	t.Parallel()
 	h := harness.New(t)
@@ -1884,7 +1885,7 @@ func TestResumeActor_RetrySupervisorTemplateRemade(t *testing.T) {
 // name as an ordinary template, and the actor is resumed again. The request
 // fails with FAILED_PRECONDITION, the actor becomes CRASHED with no worker
 // assignment and a crash message naming the template change, its worker is
-// released, and the atelet receives no call.
+// released, and the atelet receives only a StopWorkload.
 func TestResumeActor_RetrySupervisorTemplateRemadeOrdinary(t *testing.T) {
 	t.Parallel()
 	h := harness.New(t)

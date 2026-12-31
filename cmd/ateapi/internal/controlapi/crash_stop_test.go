@@ -110,6 +110,11 @@ func TestCrashActorAndStop(t *testing.T) {
 		if err := crash(ctx, w); !errors.Is(err, storeErr) {
 			t.Fatalf("crashActorAndStop = %v, want %v", err, storeErr)
 		}
+		// An atelet error must not report a crash that did not commit.
+		err := w.handleAteletError(ctx, actorRef, ateattr.OperationResume, "Restore", false, errors.New("restore failed"))
+		if !errors.Is(err, storeErr) {
+			t.Errorf("handleAteletError = %v, want %v", err, storeErr)
+		}
 		if got := len(atelet.stopRequests()); got != 0 {
 			t.Errorf("atelet received %d StopWorkload calls, want 0", got)
 		}

@@ -155,18 +155,30 @@ func TestCrashActorAndStop(t *testing.T) {
 	})
 }
 
+// failingVolumeReadStore fails each read of an ExternalVolume.
+type failingVolumeReadStore struct{ store.Interface }
+
+func (failingVolumeReadStore) GetExternalVolume(context.Context, resources.ExternalVolumeRef) (*ateapi.ExternalVolume, error) {
+	return nil, errors.New("state store unavailable")
+}
+
 // A stop that fails, or that never returns, leaves the result of the crash as
 // it is: the same error, one counted crash, and a CRASHED actor.
 func TestCrashStopFailure(t *testing.T) {
 	actorRef := resources.ActorRef{Atespace: "team-a", Name: "actor-1"}
 	tests := []struct {
-		name    string
-		err     error
-		hang    bool
-		timeout time.Duration
+		name            string
+		err             error
+		hang            bool
+		noAtelet        bool
+		volumeReadFails bool
+		timeout         time.Duration
+		wantStops       int
 	}{
-		{name: "atelet fails", err: status.Error(codes.Internal, "teardown failed"), timeout: time.Minute},
-		{name: "atelet hangs past the limit", hang: true, timeout: 100 * time.Millisecond},
+		{name: "atelet fails", err: status.Error(codes.Internal, "teardown failed"), timeout: time.Minute, wantStops: 1},
+		{name: "atelet hangs past the limit", hang: true, timeout: 100 * time.Millisecond, wantStops: 1},
+		{name: "no atelet on the node", noAtelet: true, timeout: time.Minute},
+		{name: "external volume read fails", volumeReadFails: true, timeout: time.Minute},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -178,7 +190,20 @@ func TestCrashStopFailure(t *testing.T) {
 			if err := RegisterActorCrashes(sdkmetric.NewMeterProvider(sdkmetric.WithReader(reader)).Meter("test")); err != nil {
 				t.Fatalf("RegisterActorCrashes: %v", err)
 			}
-			w, atelet := newWireCaptureWorkflow(t, st)
+			if tt.noAtelet {
+				updateSeededActor(t, ctx, st, actorRef, func(a *ateapi.Actor) { a.Status.AssignedNode = "node-2" })
+			}
+			var workflowStore store.Interface = st
+			if tt.volumeReadFails {
+				updateSeededActor(t, ctx, st, actorRef, func(a *ateapi.Actor) {
+					a.Status.ExternalVolumes = []*ateapi.ActorExternalVolume{{
+						Name:           "data",
+						ExternalVolume: &ateapi.ObjectRef{Atespace: "team-a", Name: "vol-1"},
+					}}
+				})
+				workflowStore = failingVolumeReadStore{st}
+			}
+			w, atelet := newWireCaptureWorkflow(t, workflowStore)
 			w.crashStopTimeout = tt.timeout
 			atelet.stopErr, atelet.stopHangs = tt.err, tt.hang
 
@@ -188,8 +213,8 @@ func TestCrashStopFailure(t *testing.T) {
 				t.Errorf("crashActorAndFail = %v (code %v), want FailedPrecondition", err, got)
 			}
 			assertCrashed(t, ctx, st, actorRef)
-			if got := len(atelet.stopRequests()); got != 1 {
-				t.Errorf("atelet received %d StopWorkload calls, want 1", got)
+			if got := len(atelet.stopRequests()); got != tt.wantStops {
+				t.Errorf("atelet received %d StopWorkload calls, want %d", got, tt.wantStops)
 			}
 			crashes, ok := collectMetric(t, reader, "ate.actor.crashes")
 			if !ok {

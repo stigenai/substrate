@@ -15,6 +15,7 @@
 package steps
 
 import (
+	"path/filepath"
 	"testing"
 
 	"go.ate.dev/substrate/cmd/ate-setup/internal/config"
@@ -23,7 +24,8 @@ import (
 
 // TestSubstrateVersionPrebuilt covers the version a prebuilt install reports.
 // Root points at a directory that is not a checkout, so `git describe` has
-// nothing to say and only the image tag can supply it.
+// nothing to say and only the image tag can supply it. GIT_CEILING_DIRECTORIES
+// stops git when the temp dir is inside a checkout.
 func TestSubstrateVersionPrebuilt(t *testing.T) {
 	t.Setenv("VERSION", "")
 
@@ -47,7 +49,9 @@ func TestSubstrateVersionPrebuilt(t *testing.T) {
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			e := &Env{Cfg: &config.Config{Root: t.TempDir(), Images: tc.source}}
+			root := t.TempDir()
+			t.Setenv("GIT_CEILING_DIRECTORIES", filepath.Dir(root))
+			e := &Env{Cfg: &config.Config{Root: root, Images: tc.source}}
 			if got := e.SubstrateVersion(); got != tc.want {
 				t.Fatalf("SubstrateVersion = %q, want %q", got, tc.want)
 			}

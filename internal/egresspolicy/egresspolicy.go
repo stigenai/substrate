@@ -350,8 +350,9 @@ func (r compiledRule) matchPath(dest Destination) (int, bool) {
 //     "/", "\" or ";", so one decode never makes a dot, a slash or a second
 //     escape, and "%252e" is denied;
 //   - the path decoded once is valid UTF-8 (this denies "%c0%ae");
-//   - the path decoded once is NFKC-normal and holds no control character, so
-//     "%EF%BC%8E" (fullwidth ".") and "%00" fail; and
+//   - the path decoded once is NFKC-normal and holds no control, format or
+//     default-ignorable character, so "%EF%BC%8E" (fullwidth "."), "%00" and
+//     "%E2%80%8B" (zero-width space) fail; and
 //   - no segment is "." or "..".
 func unsafePath(rawPath string) bool {
 	path, _, _ := strings.Cut(rawPath, "?")
@@ -372,7 +373,7 @@ func unsafePath(rawPath string) bool {
 		i += 2
 	}
 	if decoded, err := url.PathUnescape(path); err != nil || !utf8.ValidString(decoded) ||
-		!norm.NFKC.IsNormalString(decoded) || strings.IndexFunc(decoded, unicode.IsControl) >= 0 {
+		!norm.NFKC.IsNormalString(decoded) || strings.ContainsFunc(decoded, isInvisible) {
 		return true
 	}
 	for _, segment := range strings.Split(path, "/") {
@@ -387,11 +388,18 @@ func isUnreserved(b byte) bool {
 	return b >= 'a' && b <= 'z' || b >= 'A' && b <= 'Z' || b >= '0' && b <= '9' || b == '-' || b == '.' || b == '_' || b == '~'
 }
 
+// isInvisible reports whether r is a control or format character, or one that
+// Unicode lets a server ignore. The last three tables cover
+// Default_Ignorable_Code_Point.
+func isInvisible(r rune) bool {
+	return unicode.In(r, unicode.Cc, unicode.Cf, unicode.Other_Default_Ignorable_Code_Point, unicode.Variation_Selector)
+}
+
 // CheckExactPath reports why path cannot be an exact path of a rule: it must
 // start with "/", hold no "?" or "#", and not be unsafe (see unsafePath).
 func CheckExactPath(path string) error {
 	if !strings.HasPrefix(path, "/") || strings.ContainsAny(path, "?#") || unsafePath(path) {
-		return errors.New(`must start with "/" and contain no "?", "#", ";" or backslash, no "." or ".." segment, no malformed escape, no escape of a letter, digit, "-", ".", "_", "~", "%", "/", "\" or ";", no escape that decodes to invalid UTF-8, and no character that NFKC changes or control character`)
+		return errors.New(`must start with "/" and contain no "?", "#", ";" or backslash, no "." or ".." segment, no malformed escape, no escape of a letter, digit, "-", ".", "_", "~", "%", "/", "\" or ";", no escape that decodes to invalid UTF-8, and no character that NFKC changes, control character, format character or default-ignorable character`)
 	}
 	return nil
 }

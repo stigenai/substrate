@@ -34,13 +34,14 @@ import (
 
 // CleanupSandboxState removes leftover host-side state for a sandbox id (the
 // virtio-fs shared sandbox dir and the per-VM runtime dir), lazily unmounting
-// anything still mounted underneath them first, and kills orphaned per-sandbox
-// processes. ateworker owns the cloud-hypervisor boot directly (no kata shim, no
-// containerd), so a failed Create does not fully self-clean; the deterministic
+// anything still mounted underneath them first. ateworker owns the
+// cloud-hypervisor boot directly (no kata shim, no containerd), so a failed
+// Create does not fully self-clean; the deterministic
 // sandbox id (= actor name) then collides on the next attempt: "listen unix
 // .../virtiofsd.sock: bind: address already in use", "Could not bind mount
 // .../shared/sandboxes/<id>/mounts", "directory not empty". Calling this
-// before each run gives a clean slate.
+// before each run gives a clean slate. The sandbox's processes must be dead
+// (see KillSandboxProcesses).
 //
 // Removal is gated on the unmounting: the shared tree holds bind mounts whose
 // SOURCES belong to someone else (the durable-dir and CSI volume dirs are
@@ -54,11 +55,14 @@ func CleanupSandboxState(ctx context.Context, id string) {
 		filepath.Join("/run/kata-containers/shared/sandboxes", id),
 		filepath.Join(vcVMDir, id),
 	})
-	// Kill orphaned per-sandbox processes (cloud-hypervisor / virtiofsd) left by
-	// a prior killed attempt: a canceled Create leaves the CH it spawned running
-	// (reparented to the init) holding guest RAM and stale sockets. Matched strictly by
-	// the sandbox id (an actor UUID) appearing in the cmdline, so nothing
-	// unrelated can match.
+}
+
+// KillSandboxProcesses kills orphaned per-sandbox processes (cloud-hypervisor /
+// virtiofsd) left by a prior killed attempt: a canceled Create leaves the CH it
+// spawned running (reparented to the init) holding guest RAM and stale sockets.
+// Matched strictly by the sandbox id (an actor UUID) appearing in the cmdline,
+// so nothing unrelated can match.
+func KillSandboxProcesses(ctx context.Context, id string) {
 	entries, err := os.ReadDir("/proc")
 	if err != nil {
 		return

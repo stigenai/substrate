@@ -151,7 +151,7 @@ func (w *ActorWorkflow) stopCrashedSandbox(ctx context.Context, actorRef resourc
 		slog.LogAttrs(ctx, slog.LevelWarn, "Failed to stop the sandbox of a crashed actor", append(attrs, slog.Any("err", err))...)
 		return
 	}
-	slog.LogAttrs(ctx, slog.LevelInfo, "Stopped the sandbox of a crashed actor", attrs...)
+	slog.LogAttrs(ctx, slog.LevelInfo, "StopWorkload RPC succeeded for a crashed actor", attrs...)
 }
 
 // stopWorkload calls StopWorkload on the atelet of nodeName.

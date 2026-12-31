@@ -4242,6 +4242,7 @@ func TestStopWorkloadWorkerStates(t *testing.T) {
 		name     string
 		setup    func(t *testing.T, a *pluginActor)
 		wantCode codes.Code
+		noRecord bool
 	}{{
 		name: "no worker socket",
 		setup: func(t *testing.T, _ *pluginActor) {
@@ -4251,7 +4252,8 @@ func TestStopWorkloadWorkerStates(t *testing.T) {
 			t.Cleanup(func() { workerSocketPath = orig })
 		},
 	}, {
-		name: "no sandbox record",
+		name:     "no sandbox record",
+		noRecord: true,
 		setup: func(t *testing.T, _ *pluginActor) {
 			if err := os.Remove(ateletpath.ActorSandboxAssetsFile(pluginActorUID)); err != nil {
 				t.Fatal(err)
@@ -4277,8 +4279,8 @@ func TestStopWorkloadWorkerStates(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			a, files := resumedFromLocal(t)
 			tt.setup(t, a)
-			if _, err := os.Stat(ateletpath.ActorSandboxAssetsFile(pluginActorUID)); err != nil {
-				files = files[:2] // the row removed the sandbox record
+			if tt.noRecord {
+				files = files[:2]
 			}
 
 			_, err := a.s.StopWorkload(t.Context(), stopWorkloadRequest(a.spec))
@@ -4300,11 +4302,11 @@ func TestStopWorkloadWaitsForActorLock(t *testing.T) {
 		t.Fatalf("lockActor: %v", err)
 	}
 	defer unlock()
-	ctx, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
-	defer cancel()
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
 
-	if _, err := a.s.StopWorkload(ctx, stopWorkloadRequest(a.spec)); err == nil {
-		t.Error("StopWorkload succeeded while the actor lock was held")
+	if _, err := a.s.StopWorkload(ctx, stopWorkloadRequest(a.spec)); !errors.Is(err, context.Canceled) || err.Error() != "gave up waiting for the actor's lock: context canceled" {
+		t.Errorf("StopWorkload = %v, want the actor lock cancellation error", err)
 	}
 	if got := a.worker.terminations.Load(); got != 0 {
 		t.Errorf("worker saw %d TerminateWorkload calls, want 0", got)

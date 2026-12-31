@@ -428,6 +428,8 @@ type AteWorkerService struct {
 	// throttleMemory is set when actor cgroups get memory.high at what the
 	// actor books, with watchMemory killing the ones stuck there.
 	throttleMemory bool
+	// cgroupRoot is the parent of the actors' cgroup leaves.
+	cgroupRoot string
 
 	// actorLogger forwards the actor container's stdout/stderr to the worker pod's
 	// stdout as ate.dev/*-labeled JSON and emits actor lifecycle events (parity
@@ -467,6 +469,7 @@ func NewService(podUID, chBinary string, guestDebug bool, maxActors int, tunnel 
 		tunnel:         tunnel,
 		actorLogger:    actorLogger,
 		bootID:         bootID,
+		cgroupRoot:     cgroup.Root,
 	}
 	s.borrow = &memborrow.Ledger{Unbooked: s.unbookedMemory}
 	return s

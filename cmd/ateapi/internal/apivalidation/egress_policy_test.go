@@ -537,7 +537,7 @@ func TestValidateEgressPolicyRules(t *testing.T) {
 	exactHttpsRule := func(host string, paths ...string) *ateapi.EgressRule {
 		return &ateapi.EgressRule{Https: &ateapi.HttpsRule{Hostnames: []string{host}, Paths: paths}}
 	}
-	const badExactPath = `must start with "/" and contain no "?", "#", ";" or backslash, no "." or ".." segment, no malformed escape, no escape of a letter, digit, "-", ".", "_", "~", "%", "/", "\" or ";", no escape that decodes to invalid UTF-8, and no character that NFKC changes or control character`
+	const badExactPath = `must start with "/" and contain no "?", "#", ";" or backslash, no "." or ".." segment, no malformed escape, no escape of a letter, digit, "-", ".", "_", "~", "%", "/", "\" or ";", no escape that decodes to invalid UTF-8, and no character that NFKC changes, control character, format character or default-ignorable character`
 	passthroughRule := func(ports *ateapi.Ports, patterns ...string) *ateapi.EgressRule {
 		return &ateapi.EgressRule{TlsPassthrough: &ateapi.TlsPassthroughRule{Hostnames: patterns, Ports: ports}}
 	}

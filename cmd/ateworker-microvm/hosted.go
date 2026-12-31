@@ -116,14 +116,20 @@ func (s *AteWorkerService) hostActor(ctx context.Context, attribution resources.
 }
 
 // cleanupSandboxState kills what is left of the actor's host processes and
-// clears its sandbox directories.
-func (s *AteWorkerService) cleanupSandboxState(ctx context.Context, actorUID string) {
-	killCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
-	if err := cgroup.KillActorLeaf(killCtx, actorUID); err != nil {
-		slog.WarnContext(ctx, "Failed to kill the actor's leftover processes", slog.Any("err", err))
+// clears its sandbox directories. If the actor's cgroup does not become empty,
+// the guest can still be alive, so it keeps the directories and returns an
+// Internal error. atelet removes the actor dirs on Unavailable.
+func (s *AteWorkerService) cleanupSandboxState(ctx context.Context, actorUID string) error {
+	// A canceled RPC must not cause a false kill failure.
+	killCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer cancel()
+	killErr := cgroup.KillLeafUnder(killCtx, s.cgroupRoot, actorUID)
+	kata.KillSandboxProcesses(ctx, actorUID)
+	if killErr != nil {
+		return apierror.Internal("Failed to kill the actor's leftover processes: %w", killErr)
 	}
-	cancel()
 	kata.CleanupSandboxState(ctx, actorUID)
+	return nil
 }
 
 // unhostActor removes an actor, its network, and its cgroup. Repeated calls are

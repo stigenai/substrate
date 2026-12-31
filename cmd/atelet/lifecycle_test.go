@@ -45,6 +45,7 @@ import (
 	"go.ate.dev/substrate/internal/proto/ateletpb"
 	"go.ate.dev/substrate/internal/proto/ateworkerpb"
 	"go.ate.dev/substrate/internal/resources"
+	"go.ate.dev/substrate/internal/supervisortermination/supervisorterminationtest"
 	"go.ate.dev/substrate/internal/volume"
 	"go.opentelemetry.io/otel/sdk/metric/metricdata"
 	"google.golang.org/grpc"
@@ -4093,5 +4094,199 @@ func TestCheckpointKeepsWorkerUnavailable(t *testing.T) {
 	a.worker.checkpointErr = nil
 	if got := checkpointCode(); got != codes.OK {
 		t.Fatalf("Checkpoint with the worker back: code = %v, want %v", got, codes.OK)
+	}
+}
+
+// stopWorkloadRequest is the StopWorkload of the actor that runPluginActor runs.
+func stopWorkloadRequest(spec *ateletpb.WorkloadSpec) *ateletpb.StopWorkloadRequest {
+	return &ateletpb.StopWorkloadRequest{
+		Atespace:              "ate-demo",
+		ActorName:             "counter",
+		ActorUid:              pluginActorUID,
+		ActorTemplateAtespace: "default",
+		ActorTemplateName:     "counter",
+		WorkerPodUid:          pluginWorkerPodUID,
+		Spec:                  spec,
+	}
+}
+
+// resumedFromLocal runs a plugin actor, checkpoints it with a deferred upload,
+// restores it from the local copy, and writes a durable-dir payload. It returns
+// the actor and the files that a stop must keep.
+func resumedFromLocal(t *testing.T) (*pluginActor, []string) {
+	t.Helper()
+	a := runPluginActor(t)
+	if _, err := a.checkpoint(t, a.snapshot("pause-snap-1", 1), ateletpb.UploadMode_UPLOAD_MODE_DEFERRED); err != nil {
+		t.Fatalf("Checkpoint: %v", err)
+	}
+	a.restoreLocal(t, "pause-snap-1", 1)
+	durableFile := filepath.Join(ateletpath.DurableDirVolumeMountPoint(pluginActorUID, "work"), "payload")
+	if err := os.MkdirAll(filepath.Dir(durableFile), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(durableFile, []byte("runtime-payload"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return a, []string{
+		durableFile,
+		filepath.Join(ateletpath.LocalSnapshotDir(pluginActorUID, "pause-snap-1"), "checkpoint.img"),
+		ateletpath.ActorSandboxAssetsFile(pluginActorUID),
+	}
+}
+
+func assertFilesKept(t *testing.T, files []string) {
+	t.Helper()
+	for _, f := range files {
+		if _, err := os.Stat(f); err != nil {
+			t.Errorf("StopWorkload did not keep %s: %v", f, err)
+		}
+	}
+}
+
+// TestStopWorkloadKeepsState checks that StopWorkload tears the sandbox down on
+// the worker, ends the refresh of the actor's projected files, and keeps the
+// actor's state on the node for a later Terminate to remove.
+func TestStopWorkloadKeepsState(t *testing.T) {
+	a, files := resumedFromLocal(t)
+	ref := resources.ActorRef{Atespace: "ate-demo", Name: "counter"}
+	if _, err := a.s.systemInfoVolumes.Register(t.Context(), pluginActorUID, ref, nil); err != nil {
+		t.Fatalf("Register: %v", err)
+	}
+	wantState := a.s.snapshots.State(pluginActorUID)
+
+	if _, err := a.s.StopWorkload(t.Context(), stopWorkloadRequest(a.spec)); err != nil {
+		t.Fatalf("StopWorkload: %v", err)
+	}
+
+	if got := a.worker.terminations.Load(); got != 1 {
+		t.Errorf("worker saw %d TerminateWorkload calls, want 1", got)
+	}
+	assertFilesKept(t, files)
+	if _, ok := a.s.systemInfoVolumes.actors[pluginActorUID]; ok {
+		t.Error("StopWorkload left the SystemInfo volumes registered")
+	}
+	if got := a.s.snapshots.State(pluginActorUID); !proto.Equal(got, wantState) {
+		t.Errorf("tracked snapshot state = %v, want %v", got, wantState)
+	}
+
+	if _, err := a.s.Terminate(t.Context(), &ateletpb.TerminateRequest{
+		Atespace:     "ate-demo",
+		ActorName:    "counter",
+		ActorUid:     pluginActorUID,
+		WorkerPodUid: pluginWorkerPodUID,
+		Spec:         a.spec,
+	}); err != nil {
+		t.Fatalf("Terminate after StopWorkload: %v", err)
+	}
+	assertDirGone(t, "actor dir", ateletpath.ActorPath(pluginActorUID))
+	assertDirGone(t, "actor snapshot dir", ateletpath.ActorSnapshotPath(pluginActorUID))
+}
+
+// TestStopWorkloadKeepsBackgroundUpload stops an actor whose background upload
+// comes due during the worker teardown: the upload starts, and StopWorkload
+// does not cancel it.
+func TestStopWorkloadKeepsBackgroundUpload(t *testing.T) {
+	a, store, stepPastDue := resumedWithPendingUpload(t)
+	store.canceled = make(chan struct{}, 1)
+	var started atomic.Bool
+	a.worker.onTerminate = func() error {
+		started.Store(stepPastDue())
+		return nil
+	}
+
+	if _, err := a.s.StopWorkload(t.Context(), stopWorkloadRequest(a.spec)); err != nil {
+		t.Fatalf("StopWorkload: %v", err)
+	}
+
+	if !started.Load() {
+		t.Error("background upload of pause-snap-1 did not start during StopWorkload")
+	}
+	select {
+	case <-store.canceled:
+		t.Error("StopWorkload canceled the background upload")
+	default:
+	}
+}
+
+// TestStopWorkloadRejectsActivation checks that StopWorkload refuses an invalid
+// request and a supervisor activation before it calls the worker.
+func TestStopWorkloadRejectsActivation(t *testing.T) {
+	a, files := resumedFromLocal(t)
+	activated := proto.CloneOf(a.spec)
+	activated.SupervisorActivation = supervisorterminationtest.Receipt().Activation
+	noWorker := stopWorkloadRequest(a.spec)
+	noWorker.WorkerPodUid = ""
+
+	for name, req := range map[string]*ateletpb.StopWorkloadRequest{
+		"supervisor activation": stopWorkloadRequest(activated),
+		"no worker":             noWorker,
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, err := a.s.StopWorkload(t.Context(), req)
+			if got := apierror.Code(err); got != codes.InvalidArgument {
+				t.Errorf("StopWorkload = %v (code %v), want InvalidArgument", err, got)
+			}
+			if got := a.worker.terminations.Load(); got != 0 {
+				t.Errorf("worker saw %d TerminateWorkload calls, want 0", got)
+			}
+			assertFilesKept(t, files)
+		})
+	}
+}
+
+// TestStopWorkloadWorkerStates checks the result of StopWorkload for a worker
+// with no sandbox to stop, which is a success, and for a worker that fails the
+// teardown. Both keep the actor's state.
+func TestStopWorkloadWorkerStates(t *testing.T) {
+	for _, tt := range []struct {
+		name     string
+		setup    func(t *testing.T, a *pluginActor)
+		wantCode codes.Code
+	}{{
+		name: "no worker socket",
+		setup: func(t *testing.T, _ *pluginActor) {
+			missing := filepath.Join(t.TempDir(), "worker.sock")
+			orig := workerSocketPath
+			workerSocketPath = func(string) string { return missing }
+			t.Cleanup(func() { workerSocketPath = orig })
+		},
+	}, {
+		name: "no sandbox record",
+		setup: func(t *testing.T, _ *pluginActor) {
+			if err := os.Remove(ateletpath.ActorSandboxAssetsFile(pluginActorUID)); err != nil {
+				t.Fatal(err)
+			}
+		},
+	}, {
+		name: "worker NotFound",
+		setup: func(_ *testing.T, a *pluginActor) {
+			a.worker.onTerminate = func() error { return status.Error(codes.NotFound, "absent") }
+		},
+	}, {
+		name: "worker Unavailable",
+		setup: func(_ *testing.T, a *pluginActor) {
+			a.worker.onTerminate = func() error { return status.Error(codes.Unavailable, "shutting down") }
+		},
+	}, {
+		name: "worker Internal",
+		setup: func(_ *testing.T, a *pluginActor) {
+			a.worker.onTerminate = func() error { return apierror.Internal("sandbox busy") }
+		},
+		wantCode: codes.Internal,
+	}} {
+		t.Run(tt.name, func(t *testing.T) {
+			a, files := resumedFromLocal(t)
+			tt.setup(t, a)
+			if _, err := os.Stat(ateletpath.ActorSandboxAssetsFile(pluginActorUID)); err != nil {
+				files = files[:2] // the row removed the sandbox record
+			}
+
+			_, err := a.s.StopWorkload(t.Context(), stopWorkloadRequest(a.spec))
+
+			if got := apierror.Code(err); err != nil && got != tt.wantCode || err == nil && tt.wantCode != codes.OK {
+				t.Errorf("StopWorkload = %v (code %v), want %v", err, got, tt.wantCode)
+			}
+			assertFilesKept(t, files)
+		})
 	}
 }

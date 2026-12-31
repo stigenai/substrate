@@ -1289,6 +1289,32 @@ type capturingAtelet struct {
 	terminate      *ateletpb.TerminateRequest
 	terminateCalls int
 	stop           *ateapi.SupervisorTerminationAck
+	// stops holds the StopWorkload requests. stopErr, when set, fails each
+	// one, and stopHangs blocks it until the caller gives up.
+	stops     []*ateletpb.StopWorkloadRequest
+	stopErr   error
+	stopHangs bool
+}
+
+func (f *capturingAtelet) StopWorkload(ctx context.Context, req *ateletpb.StopWorkloadRequest) (*ateletpb.StopWorkloadResponse, error) {
+	f.mu.Lock()
+	f.stops = append(f.stops, proto.CloneOf(req))
+	hang, err := f.stopHangs, f.stopErr
+	f.mu.Unlock()
+	if hang {
+		<-ctx.Done()
+		return nil, ctx.Err()
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &ateletpb.StopWorkloadResponse{}, nil
+}
+
+func (f *capturingAtelet) stopRequests() []*ateletpb.StopWorkloadRequest {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return slices.Clone(f.stops)
 }
 
 func (f *capturingAtelet) Restore(ctx context.Context, req *ateletpb.RestoreRequest) (*ateletpb.RestoreResponse, error) {

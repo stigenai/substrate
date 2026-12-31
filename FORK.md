@@ -269,7 +269,8 @@ new files have no entry: `aws`, `static-worker` and `layerfs-e2e`.
 - **Upstream files:** the Terminate response path through the workers, atelet
   and the control plane; the delete workflow; `atepg` and migration
   `000005_supervisor_termination.sql`; the `Control.ReadSupervisorTermination`
-  RPC and its authz rule; the cgroup stop.
+  RPC and its authz rule; the cgroup stop. The workers stop a protected actor
+  with no acknowledgement when Terminate has no supervisor activation.
 - **Reason:** delete and terminate are fixed steps in the core workflow. The
   receipt must be written in the same transaction as the actor delete.
 - **Remove when:** upstream adds a verified stop or a deletion receipt, or we
@@ -362,6 +363,15 @@ new files have no entry: `aws`, `static-worker` and `layerfs-e2e`.
 - **Remove when:** the fork's default branch is `main`, or upstream saves caches
   from the default branch.
 
+### ci-govulncheck
+
+- **Status:** `fork-only`
+- **Upstream files:** `.github/workflows/govulncheck.yaml`.
+- **Reason:** upstream runs govulncheck on a push to `main` only. The fork uses
+  `stigenai/main`, so only the weekly schedule scanned it. The workflow now also
+  runs on a push to `stigenai/main`.
+- **Remove when:** the fork's default branch is `main`.
+
 ### pgx-bump
 
 - **Status:** `merged`
@@ -424,6 +434,16 @@ new files have no entry: `aws`, `static-worker` and `layerfs-e2e`.
 - **Reason:** Deep sandbox trees can exhaust file descriptors and prevent cleanup.
 - **Remove when:** upstream merges it.
 
+### crash-worker-cleanup
+
+- **Status:** `candidate`
+- **Upstream files:** `api/ateapi/v1/ateapi.proto` and the generated code, and
+  `cmd/ateapi/internal/controlapi/{crash,workflow_delete,workflow_worker_delete}.go`
+  and a comment in `cmd/atelet/main.go`.
+- **Reason:** a crash releases the worker but sends no stop. After a lost Restore
+  reply, revert and delete then named no worker, and the sandbox stayed.
+- **Remove when:** upstream stops the sandbox of a crashed actor.
+
 ### egress-e2e-capacity
 
 - **Status:** `candidate`
@@ -433,6 +453,18 @@ new files have no entry: `aws`, `static-worker` and `layerfs-e2e`.
   becomes free, because each `ate-api-server` replica has its own worker cache.
   The helpers now use `e2e.ResumeActorAwaitCapacity`.
 - **Remove when:** upstream merges it.
+
+### egress-clienthello-timeout
+
+- **Status:** `merged`
+- **Upstream files:** `manifests/ate-install/atenet-egress.yaml`,
+  `cmd/atenet/internal/router/egressmanifest_test.go` and
+  `docs/guides/egress-traffic.md`.
+- **Reason:** `mitm_listener` waited 1 s for the ClientHello. A busy actor sent
+  it later, so the gateway closed the connection. Upstream `main` waits 5 s
+  (agent-substrate/substrate#4584, commit a66c590e), but the base of this stack
+  does not have it.
+- **Remove when:** the stack moves to an upstream tag with a66c590e.
 
 ### egress-dns-refresh
 
@@ -453,6 +485,7 @@ Upstream v1.1.0 took numbers that the fork used on v1.0.1. The fork now uses:
 |---|---|---|
 | `HttpsRule.path_prefixes`, `HttpsRule.paths` | 5, 6 | 4 is `tls_effects` |
 | `ActorStatus.supervisor_activation`, `supervisor_stop`, `supervisor_stop_node` | 9, 10, 11 | 8 is `external_volumes` |
+| `ActorCrash.worker_pod_uid` | 3 | 2 is `crash_time` |
 | `atepg` migration `supervisor_termination` | 000005 | 000002 is `csi_drivers` |
 
 Before a new fork release, pick the next free numbers above upstream.

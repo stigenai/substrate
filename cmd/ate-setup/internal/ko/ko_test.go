@@ -79,7 +79,10 @@ func TestBuildVersionPrefersTheEnvironment(t *testing.T) {
 // there rather than stamping an empty version.
 func TestBuildVersionFallsBackToDev(t *testing.T) {
 	t.Setenv("VERSION", "")
-	if got := BuildVersion(t.TempDir()); got != "dev" {
+	dir := t.TempDir()
+	// Stops git when the temp dir is inside a checkout.
+	t.Setenv("GIT_CEILING_DIRECTORIES", filepath.Dir(dir))
+	if got := BuildVersion(dir); got != "dev" {
 		t.Errorf("BuildVersion() = %q, want dev", got)
 	}
 }
@@ -90,6 +93,9 @@ func TestBuildVersionFallsBackToDev(t *testing.T) {
 func TestLdflagsStampTheCommit(t *testing.T) {
 	t.Setenv("VERSION", "v1.2.3")
 	dir := t.TempDir()
+	// Stops git when the temp dir is inside a checkout. The parent also holds
+	// the second temp dir below.
+	t.Setenv("GIT_CEILING_DIRECTORIES", filepath.Dir(dir))
 	for _, args := range [][]string{
 		{"init", "-q"},
 		{"-c", "user.name=test", "-c", "user.email=test@example.com", "-c", "commit.gpgsign=false", "commit", "-q", "--allow-empty", "-m", "test"},

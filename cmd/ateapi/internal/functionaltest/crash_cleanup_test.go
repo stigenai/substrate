@@ -57,8 +57,12 @@ func crashByResume(t *testing.T, h *harness.Harness, ref *ateapi.ObjectRef) {
 	// A crash for an ineligible worker fails with ABORTED, as a held lease
 	// does, so the retries end only after the actor is CRASHED.
 	_, _ = h.ResumeActorWithRetries(t.Context(), &ateapi.ResumeActorRequest{Actor: ref})
-	if got := h.GetActor(ref).GetStatus().GetState(); got != ateapi.ActorState_ACTOR_STATE_CRASHED {
+	status := h.GetActor(ref).GetStatus()
+	if got := status.GetState(); got != ateapi.ActorState_ACTOR_STATE_CRASHED {
 		t.Fatalf("actor is %v after the resume, want CRASHED", got)
+	}
+	if status.GetCrash() == nil {
+		t.Fatal("actor has no crash record after the resume")
 	}
 }
 

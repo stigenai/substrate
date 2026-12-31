@@ -314,7 +314,11 @@ func TestCrashActor_NoWorkerToRecord(t *testing.T) {
 	if err != nil {
 		t.Fatalf("GetActor: %v", err)
 	}
-	if got := actor.GetStatus().GetCrash().GetWorkerPodUid(); got != "" {
+	crash := actor.GetStatus().GetCrash()
+	if crash == nil {
+		t.Fatal("actor has no crash record")
+	}
+	if got := crash.GetWorkerPodUid(); got != "" {
 		t.Errorf("Crash.WorkerPodUid = %q, want empty", got)
 	}
 }

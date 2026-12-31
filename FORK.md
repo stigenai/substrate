@@ -126,6 +126,15 @@ lists each topic that edits upstream files. The status of each topic is
 `hack/fork/fork.sh series` shows the commits of each topic. Topics that have only
 new files have no entry: `aws`, `static-worker` and `layerfs-e2e`.
 
+### ate-setup-version-tests
+
+- **Status:** `candidate`
+- **Upstream files:** `cmd/ate-setup/internal/ko/ko_test.go` and
+  `cmd/ate-setup/internal/steps/version_test.go`.
+- **Reason:** Git can find the outer checkout when a test uses a temporary
+  directory inside it. The tests set a Git ceiling to stop that search.
+- **Remove when:** an upstream release includes the test fix.
+
 ### fork-meta
 
 - **Status:** `fork-only`

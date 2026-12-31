@@ -198,7 +198,7 @@ func TestCrashStopFailure(t *testing.T) {
 			if tt.noAtelet {
 				updateSeededActor(t, ctx, st, actorRef, func(a *ateapi.Actor) { a.Status.AssignedNode = "node-2" })
 			}
-			var workflowStore store.Interface = st
+			workflowStore := st
 			if tt.volumeReadFails {
 				updateSeededActor(t, ctx, st, actorRef, func(a *ateapi.Actor) {
 					a.Status.ExternalVolumes = []*ateapi.ActorExternalVolume{{

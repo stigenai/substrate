@@ -4290,3 +4290,23 @@ func TestStopWorkloadWorkerStates(t *testing.T) {
 		})
 	}
 }
+
+// TestStopWorkloadWaitsForActorLock checks that StopWorkload does not reach the
+// worker while another operation on the actor holds its lock.
+func TestStopWorkloadWaitsForActorLock(t *testing.T) {
+	a, _ := resumedFromLocal(t)
+	unlock, err := a.s.lockActor(t.Context(), pluginActorUID)
+	if err != nil {
+		t.Fatalf("lockActor: %v", err)
+	}
+	defer unlock()
+	ctx, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
+	defer cancel()
+
+	if _, err := a.s.StopWorkload(ctx, stopWorkloadRequest(a.spec)); err == nil {
+		t.Error("StopWorkload succeeded while the actor lock was held")
+	}
+	if got := a.worker.terminations.Load(); got != 0 {
+		t.Errorf("worker saw %d TerminateWorkload calls, want 0", got)
+	}
+}

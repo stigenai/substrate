@@ -167,23 +167,22 @@ func (failingVolumeReadStore) GetExternalVolume(context.Context, resources.Exter
 	return nil, errors.New("state store unavailable")
 }
 
-// A stop that fails, or that never returns, leaves the result of the crash as
+// A stop that fails or is canceled leaves the result of the crash as
 // it is: the same error, one counted crash, and a CRASHED actor.
 func TestCrashStopFailure(t *testing.T) {
 	actorRef := resources.ActorRef{Atespace: "team-a", Name: "actor-1"}
 	tests := []struct {
 		name            string
 		err             error
-		hang            bool
+		cancelStop      bool
 		noAtelet        bool
 		volumeReadFails bool
-		timeout         time.Duration
 		wantStops       int
 	}{
-		{name: "atelet fails", err: status.Error(codes.Internal, "teardown failed"), timeout: time.Minute, wantStops: 1},
-		{name: "atelet hangs past the limit", hang: true, timeout: 100 * time.Millisecond, wantStops: 1},
-		{name: "no atelet on the node", noAtelet: true, timeout: time.Minute},
-		{name: "external volume read fails", volumeReadFails: true, timeout: time.Minute},
+		{name: "atelet fails", err: status.Error(codes.Internal, "teardown failed"), wantStops: 1},
+		{name: "caller cancels during stop", cancelStop: true, wantStops: 1},
+		{name: "no atelet on the node", noAtelet: true},
+		{name: "external volume read fails", volumeReadFails: true},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -209,10 +208,20 @@ func TestCrashStopFailure(t *testing.T) {
 				workflowStore = failingVolumeReadStore{st}
 			}
 			w, atelet := newWireCaptureWorkflow(t, workflowStore)
-			w.crashStopTimeout = tt.timeout
-			atelet.stopErr, atelet.stopHangs = tt.err, tt.hang
+			w.crashStopTimeout = time.Minute
+			atelet.stopErr = tt.err
+			crashCtx, cancel := context.WithCancel(ctx)
+			defer cancel()
+			if tt.cancelStop {
+				atelet.onStop = func(ctx context.Context) {
+					if _, ok := ctx.Deadline(); !ok {
+						t.Error("StopWorkload must have a deadline")
+					}
+					cancel()
+				}
+			}
 
-			err := w.crashActorAndFail(ctx, actorRef, ateattr.OperationSuspend, crashMessageSnapshotStateConflict)
+			err := w.crashActorAndFail(crashCtx, actorRef, ateattr.OperationSuspend, crashMessageSnapshotStateConflict)
 
 			if got := apierror.Code(err); got != codes.FailedPrecondition {
 				t.Errorf("crashActorAndFail = %v (code %v), want FailedPrecondition", err, got)

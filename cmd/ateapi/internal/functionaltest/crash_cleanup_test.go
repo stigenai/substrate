@@ -241,6 +241,13 @@ func TestCrash_StopsSandboxAndKeepsSnapshot(t *testing.T) {
 		},
 		wantCalls: []harness.AteletMethod{harness.AteletStopWorkload},
 	}, {
+		name: "ordinary actor with a protected replacement template",
+		breakResume: func(t *testing.T, h *harness.Harness, pool *harness.WorkerPool, w *harness.Worker, tmpl *ateapi.ActorTemplate) {
+			remakeTemplate(t, h, pool, w.Node, tmpl, protectedSupervisor)
+			w.Drain()
+		},
+		wantCalls: []harness.AteletMethod{harness.AteletStopWorkload},
+	}, {
 		name:      "protected supervisor with a changed template",
 		protected: true,
 		breakResume: func(t *testing.T, h *harness.Harness, pool *harness.WorkerPool, w *harness.Worker, tmpl *ateapi.ActorTemplate) {
@@ -268,7 +275,8 @@ func TestCrash_StopsSandboxAndKeepsSnapshot(t *testing.T) {
 			}
 			tmpl := h.NewTemplate(as, pool, opts...)
 			ref := harness.ActorRef(h.AsyncSuspendedActor(as, tmpl))
-			other := h.RunningActor(as, h.NewTemplate(as, pool))
+			h.RunningActor(as, h.NewTemplate(as, pool))
+			wantSandboxes := node.Atelet.Sandboxes()
 			uid := h.GetActor(ref).GetMetadata().GetUid()
 			snapshot := node.Atelet.LocalSnapshot(uid)
 			if snapshot == "" {
@@ -276,6 +284,7 @@ func TestCrash_StopsSandboxAndKeepsSnapshot(t *testing.T) {
 			}
 			loseRestoreReply(t, h, node, ref)
 			tt.breakResume(t, h, pool, w, tmpl)
+			before := h.GetActor(ref)
 			rec := node.Atelet.RecordCalls()
 
 			crashByResume(t, h, ref)
@@ -295,18 +304,20 @@ func TestCrash_StopsSandboxAndKeepsSnapshot(t *testing.T) {
 			if got := stop.GetSpec().GetSupervisorActivation(); got != nil {
 				t.Errorf("StopWorkload has supervisor activation %v, want none", got)
 			}
-			if diff := cmp.Diff([]string{other.GetMetadata().GetUid()}, sandboxUIDs(node)); diff != "" {
+			if diff := cmp.Diff(wantSandboxes, node.Atelet.Sandboxes()); diff != "" {
 				t.Errorf("sandboxes on the node (-want +got):\n%s", diff)
 			}
 			if got := node.Atelet.LocalSnapshot(uid); got != snapshot {
 				t.Errorf("local snapshot = %q, want %q", got, snapshot)
 			}
-			status := h.GetActor(ref).GetStatus()
-			if got := status.GetWorkerAssignment(); got != nil {
-				t.Errorf("crashed actor has worker assignment %v, want none", got)
-			}
-			if got := status.GetCrash().GetWorkerPodUid(); got != w.Name {
-				t.Errorf("crash names worker %q, want %q", got, w.Name)
+			want := mutated(before, func(a *ateapi.Actor) {
+				a.Status.State = ateapi.ActorState_ACTOR_STATE_CRASHED
+				a.Status.WorkerAssignment = nil
+				a.Status.Crash = &ateapi.ActorCrash{WorkerPodUid: w.Name}
+			})
+			if diff := cmp.Diff(want, h.GetActor(ref), protocmp.Transform(), ignoreVersion, ignoreUpdateTime,
+				protocmp.IgnoreFields(&ateapi.ActorCrash{}, "crash_time", "message")); diff != "" {
+				t.Errorf("crashed actor (-want +got):\n%s", diff)
 			}
 		})
 	}
@@ -342,9 +353,13 @@ func TestCrash_StopFailureKeepsCrash(t *testing.T) {
 				pool := h.CreateWorkerPool("pool1", nil)
 				node := h.Node("a")
 				w := h.AddWorker(pool, node)
-				ref := harness.ActorRef(h.NewActor(as, h.NewTemplate(as, pool)))
+				tmpl := h.NewTemplate(as, pool)
+				ref := harness.ActorRef(h.NewActor(as, tmpl))
 				loseRestoreReply(t, h, node, ref)
-				makeIneligible(t, h, w)
+				remakeTemplate(t, h, pool, node, tmpl, protectedSupervisor)
+				w.Drain()
+				wantSandboxes := node.Atelet.Sandboxes()
+				before := h.GetActor(ref)
 				node.Atelet.On(harness.AteletStopWorkload).FailNext(failure)
 				crashCalls := node.Atelet.RecordCalls()
 
@@ -354,15 +369,17 @@ func TestCrash_StopFailureKeepsCrash(t *testing.T) {
 					t.Errorf("ResumeActor = %v, want Aborted", err)
 				}
 				assertCalls(t, crashCalls, harness.AteletStopWorkload)
-				actor := h.GetActor(ref)
-				if got := actor.GetStatus().GetState(); got != ateapi.ActorState_ACTOR_STATE_CRASHED {
-					t.Fatalf("actor is %v, want CRASHED", got)
+				want := mutated(before, func(a *ateapi.Actor) {
+					a.Status.State = ateapi.ActorState_ACTOR_STATE_CRASHED
+					a.Status.WorkerAssignment = nil
+					a.Status.Crash = &ateapi.ActorCrash{WorkerPodUid: w.Name, Message: "resume failed: assigned worker is draining"}
+				})
+				if diff := cmp.Diff(want, h.GetActor(ref), protocmp.Transform(), ignoreVersion, ignoreUpdateTime,
+					protocmp.IgnoreFields(&ateapi.ActorCrash{}, "crash_time")); diff != "" {
+					t.Errorf("crashed actor (-want +got):\n%s", diff)
 				}
-				if got := actor.GetStatus().GetCrash().GetWorkerPodUid(); got != w.Name {
-					t.Errorf("crash names worker %q, want %q", got, w.Name)
-				}
-				if got := sandboxUIDs(node); len(got) != 1 {
-					t.Fatalf("sandboxes on the node = %v, want the one the failed stop left", got)
+				if diff := cmp.Diff(wantSandboxes, node.Atelet.Sandboxes()); diff != "" {
+					t.Errorf("sandboxes after a failed stop (-want +got):\n%s", diff)
 				}
 				rec := node.Atelet.RecordCalls()
 

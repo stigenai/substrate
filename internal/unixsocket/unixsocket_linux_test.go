@@ -42,3 +42,24 @@ func TestBindModeWithOpenUmask(t *testing.T) {
 		t.Errorf("socket permissions = %04o, want 0600", perm)
 	}
 }
+
+// A umask removes bits from the mode at bind. Listen must restore them.
+func TestListenModeWithStrictUmask(t *testing.T) {
+	old := syscall.Umask(0o077)
+	t.Cleanup(func() { syscall.Umask(old) })
+
+	path := filepath.Join(t.TempDir(), "s")
+	lis, err := Listen(path, 0o660)
+	if err != nil {
+		t.Fatalf("Listen: %v", err)
+	}
+	t.Cleanup(func() { _ = lis.Close() })
+
+	info, err := os.Stat(path)
+	if err != nil {
+		t.Fatalf("Stat: %v", err)
+	}
+	if perm := info.Mode().Perm(); perm != 0o660 {
+		t.Errorf("socket permissions = %04o, want 0660", perm)
+	}
+}

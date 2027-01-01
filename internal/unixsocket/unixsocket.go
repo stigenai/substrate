@@ -25,8 +25,8 @@ import (
 	"syscall"
 )
 
-// Listen listens on a unix socket at path and sets its file mode to mode. The
-// socket file never has a permission that mode does not have.
+// Listen listens on a unix socket at path and sets its file mode to mode. On
+// Linux, the socket file never has a permission that mode does not have.
 func Listen(path string, mode os.FileMode) (net.Listener, error) {
 	lis, err := bind(path, mode)
 	if err != nil {

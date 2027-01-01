@@ -15,8 +15,11 @@
 package inboundidentity
 
 import (
+	"errors"
+	"io"
 	"strings"
 	"testing"
+	"testing/iotest"
 )
 
 func TestParseDocument(t *testing.T) {
@@ -51,6 +54,16 @@ func TestParseDocument(t *testing.T) {
 				t.Fatalf("ParseDocument error = %v, want error %v", err, row.wantError)
 			}
 		})
+	}
+}
+
+// A reader can return a whole document and an error. ReadDocument must refuse it.
+func TestReadDocumentReadError(t *testing.T) {
+	const valid = `{"schema_version":"substrate.inbound-identity/v1","profile":"inbound-identity-v1","issuer":"https://example.test","audience":"urn:ate:actor-inbound:a/b","atespace":"a","actor_name":"b","actor_uid":"uid","activation_id":"activation","allowed_callers":["spiffe://example.test/frontend"],"valid_until":1760401800,"jwks":{"keys":[]}}`
+	reader := io.MultiReader(strings.NewReader(valid), iotest.ErrReader(errors.New("synthetic read error")))
+	doc, err := ReadDocument(reader)
+	if !errors.Is(err, ErrReadDocument) || doc != nil {
+		t.Fatalf("ReadDocument() = (%v, %v), want nil and ErrReadDocument", doc, err)
 	}
 }
 

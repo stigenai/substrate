@@ -437,6 +437,9 @@ jobs:
           ~/.cache/go-build
           ~/go/pkg/mod
         key: e2e-go-${{ runner.os }}-${{ github.sha }}
+    - name: Collect pod logs on failure
+      if: failure()
+      run: .github/scripts/collect-e2e-pod-logs.sh
     - name: Upload test results
       if: always()
       uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2

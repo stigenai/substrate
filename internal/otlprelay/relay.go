@@ -75,6 +75,8 @@ import (
 	colmetricspb "go.opentelemetry.io/proto/otlp/collector/metrics/v1"
 	coltracepb "go.opentelemetry.io/proto/otlp/collector/trace/v1"
 	resourcepb "go.opentelemetry.io/proto/otlp/resource/v1"
+
+	"go.ate.dev/substrate/internal/unixsocket"
 )
 
 const (
@@ -470,16 +472,9 @@ func (s *Server) Serve(ctx context.Context) error {
 	if err := os.Remove(s.sockPath); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return fmt.Errorf("while removing a stale OTLP relay socket %q: %w", s.sockPath, err)
 	}
-	lis, err := net.Listen("unix", s.sockPath)
+	lis, err := unixsocket.Listen(s.sockPath, socketMode)
 	if err != nil {
 		return fmt.Errorf("while opening the OTLP relay socket %q: %w", s.sockPath, err)
-	}
-	// net.Listen applies the umask, which on atelet would typically leave the
-	// socket group/other-unwritable and unreachable from a worker running as a
-	// different uid. Widen it explicitly.
-	if err := os.Chmod(s.sockPath, socketMode); err != nil {
-		_ = lis.Close()
-		return fmt.Errorf("while setting the OTLP relay socket mode: %w", err)
 	}
 
 	slog.InfoContext(ctx, "OTLP relay serving", slog.String("socket", s.sockPath))

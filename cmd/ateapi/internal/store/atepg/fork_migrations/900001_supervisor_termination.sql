@@ -33,8 +33,7 @@ DECLARE
 BEGIN
     -- The ledger must hold exactly one applied row for each version 0 to top.
     IF to_regclass(target || '.schema_migrations') IS NOT NULL THEN
-        SELECT max(version_id),
-               min(version_id) = 0 AND count(*) = max(version_id) + 1
+        SELECT max(version_id),               count(*) = max(version_id) + 1
                    AND count(DISTINCT version_id) = count(*) AND bool_and(is_applied)
         INTO top, ledger_ok
         FROM schema_migrations;

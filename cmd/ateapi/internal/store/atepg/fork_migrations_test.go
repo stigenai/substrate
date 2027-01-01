@@ -388,29 +388,30 @@ func testForkMigrationRejected(t *testing.T) {
 		upstream int64
 		change   string
 	}{
-		"duplicate 5":        {noPolicy, "INSERT INTO schema_migrations (version_id, is_applied) VALUES (5, true)"},
-		"5 not applied":      {noPolicy, "UPDATE schema_migrations SET is_applied = false WHERE version_id = 5"},
-		"5 absent":           {noPolicy, "DELETE FROM schema_migrations WHERE version_id = 5"},
-		"duplicate 2":        {noPolicy, "INSERT INTO schema_migrations (version_id, is_applied) VALUES (2, true)"},
-		"gap":                {noPolicy, "DELETE FROM schema_migrations WHERE version_id = 3"},
-		"duplicate for gap":  {noPolicy, "UPDATE schema_migrations SET version_id = 2 WHERE version_id = 3"},
-		"no baseline":        {noPolicy, "DELETE FROM schema_migrations WHERE version_id = 0"},
-		"empty ledger":       {noPolicy, "DELETE FROM schema_migrations"},
-		"version 6":          {noPolicy, "INSERT INTO schema_migrations (version_id, is_applied) VALUES (6, true)"},
-		"wrong key":          {noPolicy, "ALTER TABLE supervisor_terminations DROP CONSTRAINT supervisor_terminations_pkey, ADD PRIMARY KEY (atespace, actor_name)"},
-		"no key":             {noPolicy, "ALTER TABLE supervisor_terminations DROP CONSTRAINT supervisor_terminations_pkey"},
-		"nullable column":    {noPolicy, "ALTER TABLE supervisor_terminations ALTER COLUMN proto DROP NOT NULL"},
-		"extra column":       {noPolicy, "ALTER TABLE supervisor_terminations ADD COLUMN extra text"},
-		"column type":        {noPolicy, "ALTER TABLE supervisor_terminations ALTER COLUMN atespace TYPE varchar"},
+		"duplicate 5":                {noPolicy, "INSERT INTO schema_migrations (version_id, is_applied) VALUES (5, true)"},
+		"5 not applied":              {noPolicy, "UPDATE schema_migrations SET is_applied = false WHERE version_id = 5"},
+		"5 absent":                   {noPolicy, "DELETE FROM schema_migrations WHERE version_id = 5"},
+		"duplicate 2":                {noPolicy, "INSERT INTO schema_migrations (version_id, is_applied) VALUES (2, true)"},
+		"gap":                        {noPolicy, "DELETE FROM schema_migrations WHERE version_id = 3"},
+		"duplicate for gap":          {noPolicy, "UPDATE schema_migrations SET version_id = 2 WHERE version_id = 3"},
+		"no baseline":                {noPolicy, "DELETE FROM schema_migrations WHERE version_id = 0"},
+		"empty ledger":               {noPolicy, "DELETE FROM schema_migrations"},
+		"version 6":                  {noPolicy, "INSERT INTO schema_migrations (version_id, is_applied) VALUES (6, true)"},
+		"version 6 without receipts": {4, "INSERT INTO schema_migrations (version_id, is_applied) VALUES (5, true), (6, true)"},
+		"wrong key":                  {noPolicy, "ALTER TABLE supervisor_terminations DROP CONSTRAINT supervisor_terminations_pkey, ADD PRIMARY KEY (atespace, actor_name)"},
+		"no key":                     {noPolicy, "ALTER TABLE supervisor_terminations DROP CONSTRAINT supervisor_terminations_pkey"},
+		"nullable column":            {noPolicy, "ALTER TABLE supervisor_terminations ALTER COLUMN proto DROP NOT NULL"},
+		"extra column":               {noPolicy, "ALTER TABLE supervisor_terminations ADD COLUMN extra text"},
+		"column type":                {noPolicy, "ALTER TABLE supervisor_terminations ALTER COLUMN atespace TYPE varchar"},
 		"key on another table": {noPolicy, `CREATE TABLE other (LIKE supervisor_terminations INCLUDING ALL);
 			ALTER TABLE supervisor_terminations DROP CONSTRAINT supervisor_terminations_pkey`},
 		"trigger on another table": {noPolicy, `CREATE TABLE other (id integer);
 			DROP TRIGGER supervisor_termination_immutable ON supervisor_terminations;
 			CREATE TRIGGER supervisor_termination_immutable BEFORE UPDATE OR DELETE ON other
 			FOR EACH ROW EXECUTE FUNCTION reject_supervisor_termination_mutation()`},
-		"renamed trigger": {noPolicy, "ALTER TRIGGER supervisor_termination_immutable ON supervisor_terminations RENAME TO other"},
-		"no trigger":         {noPolicy, "DROP TRIGGER supervisor_termination_immutable ON supervisor_terminations"},
-		"disabled trigger":   {noPolicy, "ALTER TABLE supervisor_terminations DISABLE TRIGGER supervisor_termination_immutable"},
+		"renamed trigger":  {noPolicy, "ALTER TRIGGER supervisor_termination_immutable ON supervisor_terminations RENAME TO other"},
+		"no trigger":       {noPolicy, "DROP TRIGGER supervisor_termination_immutable ON supervisor_terminations"},
+		"disabled trigger": {noPolicy, "ALTER TABLE supervisor_terminations DISABLE TRIGGER supervisor_termination_immutable"},
 		"update-only trigger": {noPolicy, `CREATE OR REPLACE TRIGGER supervisor_termination_immutable BEFORE UPDATE ON supervisor_terminations
 			FOR EACH ROW EXECUTE FUNCTION reject_supervisor_termination_mutation()`},
 		"other function": {noPolicy, `CREATE FUNCTION other() RETURNS trigger LANGUAGE plpgsql AS 'BEGIN RETURN NEW; END;';
@@ -418,14 +419,14 @@ func testForkMigrationRejected(t *testing.T) {
 			FOR EACH ROW EXECUTE FUNCTION other()`},
 		"permissive function": {noPolicy, `CREATE OR REPLACE FUNCTION reject_supervisor_termination_mutation() RETURNS trigger
 			LANGUAGE plpgsql AS 'BEGIN RETURN NEW; END;'`},
-		"no receipt objects": {noPolicy, "DROP TABLE supervisor_terminations; DROP FUNCTION reject_supervisor_termination_mutation()"},
-		"function only":      {noPolicy, "DROP TABLE supervisor_terminations"},
-		"one policy table":   {noPolicy, "CREATE TABLE external_volume_reference_policies (id integer)"},
+		"no receipt objects":    {noPolicy, "DROP TABLE supervisor_terminations; DROP FUNCTION reject_supervisor_termination_mutation()"},
+		"function only":         {noPolicy, "DROP TABLE supervisor_terminations"},
+		"one policy table":      {noPolicy, "CREATE TABLE external_volume_reference_policies (id integer)"},
 		"incomplete policy set": {5, "DROP INDEX external_volume_atespace_grants_policy_idx"},
 		"upstream 5 without policy set": {5, `DROP TABLE external_volume_atespace_grants, external_volume_all_atespace_grants,
 			external_volume_reference_policies`},
 		"policy table before 5": {4, "CREATE TABLE external_volume_all_atespace_grants (id integer)"},
-		"receipts before 5": {4, string(readMigration(t, migrationFiles, "migrations/000005_supervisor_termination.sql").Data)},
+		"receipts before 5":     {4, string(readMigration(t, migrationFiles, "migrations/000005_supervisor_termination.sql").Data)},
 		"function before 5": {4, `CREATE FUNCTION reject_supervisor_termination_mutation() RETURNS trigger
 			LANGUAGE plpgsql AS 'BEGIN RETURN NEW; END;'`},
 	} {

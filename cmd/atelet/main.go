@@ -2118,7 +2118,49 @@ func (s *Atelet) Terminate(ctx context.Context, req *ateletpb.TerminateRequest) 
 	return &ateletpb.TerminateResponse{SupervisorStop: stop}, nil
 }
 
-// terminateWorkloadOnWorker tears the workload down on the worker hosting it.
+// StopWorkload tears the actor's sandbox down on the worker and keeps the
+// actor's state on the node. ate-api calls it after a crash, which must keep
+// the actor's local snapshots and their uploads. A later Terminate removes that
+// state.
+func (s *Atelet) StopWorkload(ctx context.Context, req *ateletpb.StopWorkloadRequest) (*ateletpb.StopWorkloadResponse, error) {
+	if errs := apivalidation.ValidateStopWorkloadRequest(ctx, req); len(errs) > 0 {
+		return nil, resources.ToAPIError(errs)
+	}
+	// A worker returns a termination acknowledgement for an activation, and
+	// this RPC has no way to pass one back.
+	if req.GetSpec().GetSupervisorActivation() != nil {
+		return nil, apierror.InvalidArgument("spec.supervisor_activation must not be set")
+	}
+
+	actorRef := resources.ActorRef{Atespace: req.GetAtespace(), Name: req.GetActorName()}
+	actorUID := req.GetActorUid()
+
+	unlockActor, err := s.lockActor(ctx, actorUID)
+	if err != nil {
+		return nil, err
+	}
+	defer unlockActor()
+
+	if _, err := s.terminateWorkloadOnWorker(ctx, &ateletpb.TerminateRequest{
+		WorkerPodUid:          req.GetWorkerPodUid(),
+		Atespace:              req.GetAtespace(),
+		ActorName:             req.GetActorName(),
+		ActorUid:              actorUID,
+		ActorTemplateAtespace: req.GetActorTemplateAtespace(),
+		ActorTemplateName:     req.GetActorTemplateName(),
+		Spec:                  req.GetSpec(),
+	}, actorRef, actorUID); err != nil {
+		return nil, err
+	}
+
+	// Stop refreshing the projected files of a sandbox that is gone.
+	s.systemInfoVolumes.Deregister(actorUID)
+
+	return &ateletpb.StopWorkloadResponse{}, nil
+}
+
+// terminateWorkloadOnWorker tears the workload down on the worker hosting it,
+// for Terminate and StopWorkload.
 //
 // A Terminate can legitimately arrive with no worker to tear down: none named,
 // for the delete or revert of a suspended actor or of a crashed actor that
@@ -2135,7 +2177,7 @@ func (s *Atelet) terminateWorkloadOnWorker(ctx context.Context, req *ateletpb.Te
 	if workerPodUID == "" {
 		// No worker named: only the actor's state on this node is left, such
 		// as a suspended actor's on delete or revert.
-		slog.InfoContext(ctx, "no worker named during terminate; reclaiming the actor's node state without a sandbox teardown",
+		slog.InfoContext(ctx, "no worker named during sandbox teardown; skipping it",
 			slog.Any("actor", actorRef), slog.String("actorUID", actorUID))
 		return nil, nil
 	}
@@ -2152,7 +2194,7 @@ func (s *Atelet) terminateWorkloadOnWorker(ctx context.Context, req *ateletpb.Te
 		if !errors.Is(err, os.ErrNotExist) {
 			return nil, fmt.Errorf("failed to stat the worker socket during terminate (actor: %s, actorUID: %s): %w", actorRef, actorUID, err)
 		}
-		slog.InfoContext(ctx, "worker is gone during terminate; reclaiming the actor's node state without a sandbox teardown",
+		slog.InfoContext(ctx, "worker is gone during sandbox teardown; skipping it",
 			slog.Any("actor", actorRef), slog.String("actorUID", actorUID), slog.String("workerPodUID", workerPodUID))
 		return nil, nil
 	}
@@ -2163,7 +2205,7 @@ func (s *Atelet) terminateWorkloadOnWorker(ctx context.Context, req *ateletpb.Te
 			// Run and Restore write the record before starting the workload,
 			// and an earlier Terminate removes it with the actor directory.
 			// Without it, no sandbox was started.
-			slog.InfoContext(ctx, "no sandbox record during terminate; reclaiming the actor's node state without a sandbox teardown",
+			slog.InfoContext(ctx, "no sandbox record during sandbox teardown; skipping it",
 				slog.Any("actor", actorRef), slog.String("actorUID", actorUID))
 			return nil, nil
 		}
@@ -2196,13 +2238,13 @@ func (s *Atelet) terminateWorkloadOnWorker(ctx context.Context, req *ateletpb.Te
 	if err != nil {
 		switch status.Code(err) {
 		case codes.NotFound:
-			slog.InfoContext(ctx, "workload not found on worker during terminate", slog.Any("actor", actorRef), slog.String("actorUID", actorUID))
+			slog.InfoContext(ctx, "workload not found on worker during sandbox teardown", slog.Any("actor", actorRef), slog.String("actorUID", actorUID))
 		case codes.Unavailable:
 			// The socket outlived the process serving it (a worker shutting
 			// down while this RPC was in flight, or a stale socket file). Same
 			// situation as a missing socket: there is nothing left to tear
 			// down, and the state on disk still has to go.
-			slog.InfoContext(ctx, "worker unreachable during terminate; reclaiming the actor's node state without a sandbox teardown",
+			slog.InfoContext(ctx, "worker unreachable during sandbox teardown; skipping it",
 				slog.Any("actor", actorRef), slog.String("actorUID", actorUID), slog.Any("err", err))
 		default:
 			return nil, fmt.Errorf("failed calling worker TerminateWorkload (actor: %s, actorUID: %s): %w", actorRef, actorUID, err)

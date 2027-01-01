@@ -27,7 +27,6 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"net"
 	"os"
 	"os/signal"
 	"strings"
@@ -54,6 +53,7 @@ import (
 	"go.ate.dev/substrate/internal/nodepath"
 	"go.ate.dev/substrate/internal/ocispec"
 	"go.ate.dev/substrate/internal/otlprelay"
+	"go.ate.dev/substrate/internal/pluginsocket"
 	"go.ate.dev/substrate/internal/preview"
 	"go.ate.dev/substrate/internal/proto/ateworkerpb"
 	"go.ate.dev/substrate/internal/resources"
@@ -221,13 +221,8 @@ func do(ctx context.Context) error {
 		return fmt.Errorf("while making /run/kata-containers a shared mount: %w", err)
 	}
 
-	// Clean up any old socket.
 	sockPath := nodepath.WorkerSocketPath(*podUID)
-	if err := os.RemoveAll(sockPath); err != nil {
-		return fmt.Errorf("while removing %q: %w", sockPath, err)
-	}
-
-	lis, err := net.Listen("unix", sockPath)
+	lis, err := pluginsocket.Listen(sockPath)
 	if err != nil {
 		return fmt.Errorf("while opening unix socket: %w", err)
 	}

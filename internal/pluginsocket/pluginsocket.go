@@ -12,8 +12,8 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-// Package pluginsocket connects a server to a local plugin, such as a sidecar
-// or a CSI node plugin, over a Unix socket. It depends on no plugin
+// Package pluginsocket connects a server to a local plugin, such as a sidecar,
+// a CSI node plugin or a worker, over a Unix socket. It depends on no plugin
 // implementation, so a server that only calls a plugin does not link the
 // plugin's storage SDKs.
 package pluginsocket

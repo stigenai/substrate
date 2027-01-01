@@ -38,6 +38,8 @@ import (
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials/insecure"
 	pluginapi "k8s.io/kubelet/pkg/apis/deviceplugin/v1beta1"
+
+	"go.ate.dev/substrate/internal/unixsocket"
 )
 
 // deviceCount is how many allocatable units of each device are advertised.
@@ -211,10 +213,9 @@ func (p *Plugin) Run(ctx context.Context) error {
 // serveAndRegister starts the gRPC server on a new plugin socket and registers
 // it with kubelet. The returned server is stopped by the caller.
 func (p *Plugin) serveAndRegister(ctx context.Context) (*grpc.Server, error) {
-	socket := p.newSocket()
-	lis, err := net.Listen("unix", socket)
+	lis, err := p.listen()
 	if err != nil {
-		return nil, fmt.Errorf("while listening on %q: %w", socket, err)
+		return nil, err
 	}
 
 	srv := grpc.NewServer()
@@ -226,11 +227,22 @@ func (p *Plugin) serveAndRegister(ctx context.Context) (*grpc.Server, error) {
 		}
 	}()
 
-	if err := p.register(ctx, socket); err != nil {
+	if err := p.register(ctx, lis.Addr().String()); err != nil {
 		srv.Stop()
 		return nil, err
 	}
 	return srv, nil
+}
+
+// listen listens on a new plugin socket. kubelet runs as root, like atelet,
+// so only the owner needs access.
+func (p *Plugin) listen() (net.Listener, error) {
+	socket := p.newSocket()
+	lis, err := unixsocket.Listen(socket, 0o600)
+	if err != nil {
+		return nil, fmt.Errorf("while listening on %q: %w", socket, err)
+	}
+	return lis, nil
 }
 
 // register tells kubelet which resource socket serves.

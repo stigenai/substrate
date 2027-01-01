@@ -751,8 +751,9 @@ func TestVerifySubstrateClaims(t *testing.T) {
 }
 
 func TestParseJWKSNotJSON(t *testing.T) {
-	if keys, err := ParseJWKS(context.Background(), []byte("{")); err == nil {
-		t.Fatalf("ParseJWKS = %v, want an error", keys)
+	var syntaxErr *json.SyntaxError
+	if keys, err := ParseJWKS(context.Background(), []byte("{")); !errors.As(err, &syntaxErr) {
+		t.Fatalf("ParseJWKS = %v, %v, want a JSON syntax error", keys, err)
 	}
 }
 

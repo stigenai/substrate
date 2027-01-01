@@ -168,6 +168,7 @@ func TestKind_Names(t *testing.T) {
 		{KindUnspecified, "", ""},
 		{KindActor, "actor", "actor.ate.dev"},
 		{KindWorkerForActor, "worker-for-actor", "worker-for-actor.ate.dev"},
+		{KindInboundCaller, "inbound-caller", "inbound-caller.ate.dev"},
 	} {
 		if got := tc.kind.SubjectPrefix(); got != tc.prefix {
 			t.Errorf("Kind(%d).SubjectPrefix() = %q, want %q", tc.kind, got, tc.prefix)

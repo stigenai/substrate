@@ -279,6 +279,10 @@ func TestCrashActor_RecordsCrash(t *testing.T) {
 	if got := crash.GetCrashTime().AsTime(); got.Before(before) || got.After(time.Now()) {
 		t.Errorf("Crash.CrashTime = %v, want between %v and now", got, before)
 	}
+	// seedActor assigns the worker "uid", which the crash releases.
+	if got := crash.GetWorkerPodUid(); got != "uid" {
+		t.Errorf("Crash.WorkerPodUid = %q, want %q", got, "uid")
+	}
 
 	// Crashing an already-crashed actor, as a concurrent crash does, keeps the first crash.
 	if err := crashActor(ctx, st, actorRef, ateattr.OperationResume, crashMessageWorkerIneligible); err != nil {
@@ -290,6 +294,28 @@ func TestCrashActor_RecordsCrash(t *testing.T) {
 	}
 	if diff := cmp.Diff(crash, second.GetStatus().GetCrash(), protocmp.Transform()); diff != "" {
 		t.Errorf("Crash after re-crash differs from the first crash (-want +got):\n%s", diff)
+	}
+}
+
+func TestCrashActor_NoWorkerToRecord(t *testing.T) {
+	ctx := context.Background()
+	st, cleanup := storetest.SetupTestStore(t)
+	defer cleanup()
+	actorRef := resources.ActorRef{Atespace: "team-a", Name: "actor-1"}
+	storetest.MustCreateActor(t, ctx, st, &ateapi.Actor{
+		Metadata: &ateapi.ResourceMetadata{Name: actorRef.Name, Atespace: actorRef.Atespace},
+		Status:   &ateapi.ActorStatus{State: ateapi.ActorState_ACTOR_STATE_RESUMING},
+	})
+
+	if err := crashActor(ctx, st, actorRef, ateattr.OperationResume, "test crash"); err != nil {
+		t.Fatalf("crashActor() = %v, want nil", err)
+	}
+	actor, err := st.GetActor(ctx, actorRef)
+	if err != nil {
+		t.Fatalf("GetActor: %v", err)
+	}
+	if got := actor.GetStatus().GetCrash().GetWorkerPodUid(); got != "" {
+		t.Errorf("Crash.WorkerPodUid = %q, want empty", got)
 	}
 }
 
@@ -435,7 +461,7 @@ func TestHandleAteletError(t *testing.T) {
 			seedActor(t, ctx, st, actorRef)
 			seedWorker(t, ctx, st, actorRef)
 
-			err := handleAteletError(tt.ctx, st, actorRef, ateattr.OperationResume, tt.rpc, tt.isTerminateRPC, tt.err)
+			err := (&ActorWorkflow{store: st}).handleAteletError(tt.ctx, actorRef, ateattr.OperationResume, tt.rpc, tt.isTerminateRPC, tt.err)
 			if got := apierror.Code(err); got != tt.wantCode {
 				t.Errorf("apierror.Code(handleAteletError()) = %v, want %v (err: %v)", got, tt.wantCode, err)
 			}
@@ -656,7 +682,7 @@ func TestCrashActorAndFail(t *testing.T) {
 		seedActor(t, ctx, st, actorRef)
 		seedWorker(t, ctx, st, actorRef)
 
-		err := crashActorAndFail(ctx, st, actorRef, ateattr.OperationSuspend, crashMessageSnapshotStateConflict)
+		err := (&ActorWorkflow{store: st}).crashActorAndFail(ctx, actorRef, ateattr.OperationSuspend, crashMessageSnapshotStateConflict)
 		if got := apierror.Code(err); got != codes.FailedPrecondition {
 			t.Fatalf("apierror.Code(err) = %v, want %v (err: %v)", got, codes.FailedPrecondition, err)
 		}
@@ -670,7 +696,7 @@ func TestCrashActorAndFail(t *testing.T) {
 		seedWorker(t, ctx, st, actorRef)
 
 		releaseErr := errors.New("state store unavailable")
-		err := crashActorAndFail(ctx, failingCrashStore{Interface: st, err: releaseErr}, actorRef, ateattr.OperationSuspend, crashMessageSnapshotStateConflict)
+		err := (&ActorWorkflow{store: failingCrashStore{Interface: st, err: releaseErr}}).crashActorAndFail(ctx, actorRef, ateattr.OperationSuspend, crashMessageSnapshotStateConflict)
 		if !errors.Is(err, releaseErr) {
 			t.Fatalf("crashActorAndFail() = %v, want it to wrap %v", err, releaseErr)
 		}
@@ -693,7 +719,7 @@ func TestCrashActorAndFail(t *testing.T) {
 		seedWorker(t, ctx, st, actorRef)
 
 		for _, conflict := range []error{store.ErrVersionConflict, store.ErrUIDConflict} {
-			err := crashActorAndFail(ctx, failingCrashStore{Interface: st, err: conflict}, actorRef, ateattr.OperationSuspend, crashMessageSnapshotStateConflict)
+			err := (&ActorWorkflow{store: failingCrashStore{Interface: st, err: conflict}}).crashActorAndFail(ctx, actorRef, ateattr.OperationSuspend, crashMessageSnapshotStateConflict)
 			if got := apierror.Code(err); got != codes.Aborted {
 				t.Errorf("apierror.Code(err) for %v = %v, want %v (err: %v)", conflict, got, codes.Aborted, err)
 			}

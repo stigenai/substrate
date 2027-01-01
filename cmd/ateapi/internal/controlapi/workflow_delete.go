@@ -166,9 +166,15 @@ func (w *ActorWorkflow) terminateAtelet(ctx context.Context, actorRef resources.
 		return nil, nil
 	}
 
-	// An actor names a worker only while the worker holds its assignment, so
-	// with no worker named there is no workload to terminate, only node state.
+	// An actor names a worker only while the worker holds its assignment. A
+	// crash releases it, but a sandbox can stay on that worker, such as after a
+	// Restore whose reply was lost, so the crash record names the worker.
 	workerPodUID := actor.GetStatus().GetWorkerAssignment().GetWorkerPodUid()
+	crashWorkerPodUID := ""
+	if actor.GetStatus().GetWorkerAssignment() == nil {
+		crashWorkerPodUID = actor.GetStatus().GetCrash().GetWorkerPodUid()
+		workerPodUID = crashWorkerPodUID
+	}
 
 	conn, err := w.dialer.DialForAteletOnNode(nodeName)
 	if errors.Is(err, ErrNoAteletOnNode) {
@@ -190,34 +196,15 @@ func (w *ActorWorkflow) terminateAtelet(ctx context.Context, actorRef resources.
 
 	client := ateletpb.NewAteletClient(conn)
 
-	volumes, err := resolveActorVolumes(ctx, w.store, actor)
+	workloadSpec, err := w.teardownWorkloadSpec(ctx, actorRef, actor, actorTemplate)
 	if err != nil {
 		return nil, err
 	}
-	var workloadSpec *ateletpb.WorkloadSpec
-	if actorTemplate != nil {
-		spec, err := workloadSpecFromActorTemplate(actorTemplate, actor, volumes, nil)
-		switch {
-		case errors.Is(err, errVolumeNotProvisioned):
-			// An earlier attempt of a delete already removed the volume's
-			// ExternalVolume, so its handle is gone.
-			slog.WarnContext(ctx, "a mounted volume is no longer recorded, constructing fallback workload spec for atelet terminate",
-				slog.String("actor", actorRef.Name), slog.Any("err", err))
-		case err != nil:
-			return nil, err
-		default:
-			workloadSpec = spec
-		}
-	} else {
-		slog.WarnContext(ctx, "actor template not found, constructing fallback workload spec for atelet terminate",
-			slog.String("actor", actorRef.Name),
-			slog.String("templateAtespace", actor.GetActorTemplate().GetAtespace()),
-			slog.String("templateName", actor.GetActorTemplate().GetName()))
-	}
-	if workloadSpec == nil {
-		// The fallback spec carries the external volumes still recorded for
-		// the actor, so atelet can unmount them on the node.
-		workloadSpec = fallbackWorkloadSpec(actor, volumes)
+	if crashWorkerPodUID != "" {
+		// A worker refuses an activation that does not match the one it hosts,
+		// or when it hosts none. Without one it stops the sandbox and gives no
+		// acknowledgement.
+		workloadSpec.SupervisorActivation = nil
 	}
 
 	req := &ateletpb.TerminateRequest{
@@ -236,7 +223,7 @@ func (w *ActorWorkflow) terminateAtelet(ctx context.Context, actorRef resources.
 			slog.InfoContext(ctx, "workload already terminated on atelet", slog.Any("actor", actorRef))
 			return nil, nil
 		}
-		return nil, handleAteletError(ctx, w.store, actorRef, opName, "Terminate", true, err)
+		return nil, w.handleAteletError(ctx, actorRef, opName, "Terminate", true, err)
 	}
 
 	if stop := response.GetSupervisorStop(); stop != nil {
@@ -246,6 +233,46 @@ func (w *ActorWorkflow) terminateAtelet(ctx context.Context, actorRef resources.
 		return proto.CloneOf(stop), nil
 	}
 	return nil, nil
+}
+
+// teardownWorkloadSpec is the spec to tear the actor's sandbox down with. It
+// falls back to fallbackWorkloadSpec when actorTemplate is nil or mounts a
+// volume that is no longer recorded. It also falls back if the crash names a
+// worker but the current template requires an activation the actor lacks.
+func (w *ActorWorkflow) teardownWorkloadSpec(ctx context.Context, actorRef resources.ActorRef, actor *ateapi.Actor, actorTemplate *ateapi.ActorTemplate) (*ateletpb.WorkloadSpec, error) {
+	volumes, err := resolveActorVolumes(ctx, w.store, actor)
+	if err != nil {
+		return nil, err
+	}
+	var workloadSpec *ateletpb.WorkloadSpec
+	if actorTemplate != nil {
+		spec, err := workloadSpecFromActorTemplate(actorTemplate, actor, volumes, nil)
+		switch {
+		case errors.Is(err, errVolumeNotProvisioned):
+			// An earlier attempt of a delete already removed the volume's
+			// ExternalVolume, so its handle is gone.
+			slog.WarnContext(ctx, "a mounted volume is no longer recorded, constructing fallback workload spec for atelet teardown",
+				slog.String("actor", actorRef.Name), slog.Any("err", err))
+		case errors.Is(err, errProtectedActivationMissing) && actor.GetStatus().GetCrash().GetWorkerPodUid() != "":
+			slog.WarnContext(ctx, "protected activation missing, constructing fallback workload spec for atelet teardown",
+				slog.String("actor", actorRef.Name))
+		case err != nil:
+			return nil, err
+		default:
+			workloadSpec = spec
+		}
+	} else {
+		slog.WarnContext(ctx, "actor template not found, constructing fallback workload spec for atelet teardown",
+			slog.String("actor", actorRef.Name),
+			slog.String("templateAtespace", actor.GetActorTemplate().GetAtespace()),
+			slog.String("templateName", actor.GetActorTemplate().GetName()))
+	}
+	if workloadSpec == nil {
+		// The fallback spec carries the external volumes still recorded for
+		// the actor, so atelet can unmount them on the node.
+		workloadSpec = fallbackWorkloadSpec(actor, volumes)
+	}
+	return workloadSpec, nil
 }
 
 // fallbackWorkloadSpec is the spec to terminate an actor with when its template

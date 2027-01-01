@@ -41,6 +41,7 @@ const (
 	AteletPromoteSnapshot = AteletMethod(ateletpb.Atelet_PromoteSnapshot_FullMethodName)
 	AteletDetachActor     = AteletMethod(ateletpb.Atelet_DetachActor_FullMethodName)
 	AteletTerminate       = AteletMethod(ateletpb.Atelet_Terminate_FullMethodName)
+	AteletStopWorkload    = AteletMethod(ateletpb.Atelet_StopWorkload_FullMethodName)
 )
 
 // ErrSandboxFailed is the sandbox itself failing an operation: ateom or runsc
@@ -80,7 +81,7 @@ type Atelet struct {
 func newAtelet(objectStore *ObjectStore) *Atelet {
 	return &Atelet{
 		objectStore:             objectStore,
-		fake:                    grpcfake.NewService(AteletRun, AteletCheckpoint, AteletRestore, AteletPromoteSnapshot, AteletDetachActor, AteletTerminate),
+		fake:                    grpcfake.NewService(AteletRun, AteletCheckpoint, AteletRestore, AteletPromoteSnapshot, AteletDetachActor, AteletTerminate, AteletStopWorkload),
 		epochsByWorkerUID:       map[string]int64{},
 		sandboxesByActorUID:     map[string]Sandbox{},
 		localSnapshotByActorUID: map[string]*ateletpb.SnapshotReport{},
@@ -318,13 +319,29 @@ func (a *Atelet) detach(uid string) (*ateletpb.ActorSnapshotState, error) {
 	return &ateletpb.ActorSnapshotState{LatestDurable: report}, nil
 }
 
-// Terminate stops the actor's sandbox, if any, and drops its local snapshot
-// on this node. Terminating an actor that is not running succeeds.
+// StopWorkload stops the actor's sandbox on the worker that the request names,
+// and keeps its local snapshot.
+func (s ateletServer) StopWorkload(_ context.Context, req *ateletpb.StopWorkloadRequest) (*ateletpb.StopWorkloadResponse, error) {
+	a := s.atelet
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if s, ok := a.sandboxesByActorUID[req.GetActorUid()]; ok && s.WorkerUID == req.GetWorkerPodUid() {
+		delete(a.sandboxesByActorUID, req.GetActorUid())
+	}
+	return &ateletpb.StopWorkloadResponse{}, nil
+}
+
+// Terminate stops the actor's sandbox on the worker that the request names, and
+// drops its local snapshot on this node. As atelet does, it reaches no sandbox
+// when the request names no worker. Terminating an actor that is not running
+// succeeds.
 func (s ateletServer) Terminate(_ context.Context, req *ateletpb.TerminateRequest) (*ateletpb.TerminateResponse, error) {
 	a := s.atelet
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	delete(a.sandboxesByActorUID, req.GetActorUid())
+	if s, ok := a.sandboxesByActorUID[req.GetActorUid()]; ok && s.WorkerUID == req.GetWorkerPodUid() {
+		delete(a.sandboxesByActorUID, req.GetActorUid())
+	}
 	delete(a.localSnapshotByActorUID, req.GetActorUid())
 	return &ateletpb.TerminateResponse{}, nil
 }

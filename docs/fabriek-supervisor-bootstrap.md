@@ -145,6 +145,14 @@ runtime or atelet acknowledgement before retention cannot be reconstructed from
 absence. A worker that is gone or unreachable returns no acknowledgement, so the
 deletion completes without a receipt.
 
+A crash releases the assignment. When a lifecycle operation crashes the actor,
+ate-api then sends StopWorkload to the worker of the crash with no activation.
+It stops the sandbox and keeps the actor's snapshots. If ate-api cannot complete
+that stop, the sandbox stays until a revert or a delete. Both
+send Terminate to the worker of the crash with no activation. The worker returns
+no acknowledgement without an activation, so the deletion completes without a
+receipt.
+
 Deleting an actor that holds an activation requires an exact UID precondition
 before any state mutation. An old name-only deletion cannot delete a protected
 replacement actor; ordinary actor deletion still accepts its existing options.

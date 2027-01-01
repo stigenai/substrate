@@ -72,7 +72,7 @@ func workloadSpecFromActorTemplate(actorTemplate *ateapi.ActorTemplate, actor *a
 					if !supervisorbootstrap.IsGoldenActor(actorTemplate, actor) {
 						activation := actor.GetStatus().GetSupervisorActivation()
 						if activation.GetActivationId() == "" {
-							return nil, fmt.Errorf("protected activation missing")
+							return nil, errProtectedActivationMissing
 						}
 						bootstrap.ActivationId = activation.GetActivationId()
 						bootstrap.WorkerUid = activation.GetWorkerUid()
@@ -160,6 +160,8 @@ func workloadSpecFromActorTemplate(actorTemplate *ateapi.ActorTemplate, actor *a
 
 // errVolumeNotProvisioned reports a mounted external volume with no CSI volume.
 var errVolumeNotProvisioned = errors.New("volume is not provisioned for the actor")
+
+var errProtectedActivationMissing = errors.New("protected activation missing")
 
 // appendExternalVolumes maps template external volumes to resolved actor volumes
 // and appends them to workloadSpec if they are referenced in container

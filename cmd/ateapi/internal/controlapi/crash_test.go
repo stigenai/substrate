@@ -314,7 +314,11 @@ func TestCrashActor_NoWorkerToRecord(t *testing.T) {
 	if err != nil {
 		t.Fatalf("GetActor: %v", err)
 	}
-	if got := actor.GetStatus().GetCrash().GetWorkerPodUid(); got != "" {
+	crash := actor.GetStatus().GetCrash()
+	if crash == nil {
+		t.Fatal("actor has no crash record")
+	}
+	if got := crash.GetWorkerPodUid(); got != "" {
 		t.Errorf("Crash.WorkerPodUid = %q, want empty", got)
 	}
 }
@@ -461,7 +465,7 @@ func TestHandleAteletError(t *testing.T) {
 			seedActor(t, ctx, st, actorRef)
 			seedWorker(t, ctx, st, actorRef)
 
-			err := handleAteletError(tt.ctx, st, actorRef, ateattr.OperationResume, tt.rpc, tt.isTerminateRPC, tt.err)
+			err := (&ActorWorkflow{store: st}).handleAteletError(tt.ctx, actorRef, ateattr.OperationResume, tt.rpc, tt.isTerminateRPC, tt.err)
 			if got := apierror.Code(err); got != tt.wantCode {
 				t.Errorf("apierror.Code(handleAteletError()) = %v, want %v (err: %v)", got, tt.wantCode, err)
 			}
@@ -682,7 +686,7 @@ func TestCrashActorAndFail(t *testing.T) {
 		seedActor(t, ctx, st, actorRef)
 		seedWorker(t, ctx, st, actorRef)
 
-		err := crashActorAndFail(ctx, st, actorRef, ateattr.OperationSuspend, crashMessageSnapshotStateConflict)
+		err := (&ActorWorkflow{store: st}).crashActorAndFail(ctx, actorRef, ateattr.OperationSuspend, crashMessageSnapshotStateConflict)
 		if got := apierror.Code(err); got != codes.FailedPrecondition {
 			t.Fatalf("apierror.Code(err) = %v, want %v (err: %v)", got, codes.FailedPrecondition, err)
 		}
@@ -696,7 +700,7 @@ func TestCrashActorAndFail(t *testing.T) {
 		seedWorker(t, ctx, st, actorRef)
 
 		releaseErr := errors.New("state store unavailable")
-		err := crashActorAndFail(ctx, failingCrashStore{Interface: st, err: releaseErr}, actorRef, ateattr.OperationSuspend, crashMessageSnapshotStateConflict)
+		err := (&ActorWorkflow{store: failingCrashStore{Interface: st, err: releaseErr}}).crashActorAndFail(ctx, actorRef, ateattr.OperationSuspend, crashMessageSnapshotStateConflict)
 		if !errors.Is(err, releaseErr) {
 			t.Fatalf("crashActorAndFail() = %v, want it to wrap %v", err, releaseErr)
 		}
@@ -719,7 +723,7 @@ func TestCrashActorAndFail(t *testing.T) {
 		seedWorker(t, ctx, st, actorRef)
 
 		for _, conflict := range []error{store.ErrVersionConflict, store.ErrUIDConflict} {
-			err := crashActorAndFail(ctx, failingCrashStore{Interface: st, err: conflict}, actorRef, ateattr.OperationSuspend, crashMessageSnapshotStateConflict)
+			err := (&ActorWorkflow{store: failingCrashStore{Interface: st, err: conflict}}).crashActorAndFail(ctx, actorRef, ateattr.OperationSuspend, crashMessageSnapshotStateConflict)
 			if got := apierror.Code(err); got != codes.Aborted {
 				t.Errorf("apierror.Code(err) for %v = %v, want %v (err: %v)", conflict, got, codes.Aborted, err)
 			}

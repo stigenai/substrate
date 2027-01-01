@@ -187,6 +187,37 @@ func TestEnsureAteletTerminated_NodeGone(t *testing.T) {
 	}
 }
 
+// A workload spec that cannot be built stops the terminate, and atelet gets no
+// call.
+func TestEnsureAteletTerminated_SpecError(t *testing.T) {
+	actorRef := resources.ActorRef{Atespace: "team-a", Name: "id1"}
+	for _, tc := range []struct {
+		name     string
+		volumes []*ateapi.ActorExternalVolume
+	}{
+		{
+			name:    "external volume read fails",
+			volumes: []*ateapi.ActorExternalVolume{{Name: "data", ExternalVolume: &ateapi.ObjectRef{Atespace: "team-a", Name: "vol-1"}}},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			w, atelet := newWireCaptureWorkflow(t, failingVolumeReadStore{newTestPersistence(t)})
+			actor := &ateapi.Actor{
+				Metadata: &ateapi.ResourceMetadata{Atespace: actorRef.Atespace, Name: actorRef.Name},
+				Status:   &ateapi.ActorStatus{AssignedNode: "node-1", ExternalVolumes: tc.volumes},
+			}
+			if err := w.ensureAteletTerminated(t.Context(), actorRef, actor, nil, "revert"); err == nil {
+				t.Error("ensureAteletTerminated succeeded, want the spec error")
+			}
+			atelet.mu.Lock()
+			defer atelet.mu.Unlock()
+			if atelet.terminateCalls != 0 {
+				t.Errorf("atelet received %d Terminate calls, want 0", atelet.terminateCalls)
+			}
+		})
+	}
+}
+
 // detachDeletePlugin is a volume plugin for a whole delete: it records
 // detaches like mockDetachVolumePlugin and accepts the volume delete.
 type detachDeletePlugin struct{ mockDetachVolumePlugin }

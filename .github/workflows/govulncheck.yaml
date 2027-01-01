@@ -17,6 +17,7 @@ on:
   push:
     branches:
       - main
+      - stigenai/main
   schedule:
     - cron: "37 4 * * 1"
 

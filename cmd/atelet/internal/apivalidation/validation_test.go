@@ -990,6 +990,96 @@ func TestValidateTerminateRequest(t *testing.T) {
 		})
 	}
 }
+func TestValidateStopWorkloadRequest(t *testing.T) {
+	valid := func(mutate ...func(*ateletpb.StopWorkloadRequest)) *ateletpb.StopWorkloadRequest {
+		r := &ateletpb.StopWorkloadRequest{
+			WorkerPodUid:          "0f9a3b1c-2d4e-5f60-7182-93a4b5c6d7e8",
+			Atespace:              "team-a",
+			ActorName:             "actor-1",
+			ActorUid:              "01234567-89ab-cdef-0123-456789abcdef",
+			ActorTemplateAtespace: "team-a",
+			ActorTemplateName:     "tmpl-1",
+			Spec:                  &ateletpb.WorkloadSpec{},
+		}
+		for _, m := range mutate {
+			m(r)
+		}
+		return r
+	}
+
+	tests := []struct {
+		name string
+		obj  *ateletpb.StopWorkloadRequest
+		want field.ErrorList
+	}{{
+		name: "valid",
+		obj:  valid(),
+	}, {
+		name: "missing worker_pod_uid",
+		obj:  valid(func(r *ateletpb.StopWorkloadRequest) { r.WorkerPodUid = "" }),
+		want: field.ErrorList{field.Required(field.NewPath("worker_pod_uid"), "")},
+	}, {
+		name: "invalid worker_pod_uid: path escape",
+		obj:  valid(func(r *ateletpb.StopWorkloadRequest) { r.WorkerPodUid = "../escape" }),
+		want: field.ErrorList{field.Invalid(field.NewPath("worker_pod_uid"), nil, "").WithOrigin("format=k8s-uuid")},
+	}, {
+		name: "invalid worker_pod_uid: not a pod UID",
+		obj:  valid(func(r *ateletpb.StopWorkloadRequest) { r.WorkerPodUid = "worker-1" }),
+		want: field.ErrorList{field.Invalid(field.NewPath("worker_pod_uid"), nil, "").WithOrigin("format=k8s-uuid")},
+	}, {
+		name: "missing atespace",
+		obj:  valid(func(r *ateletpb.StopWorkloadRequest) { r.Atespace = "" }),
+		want: field.ErrorList{field.Required(field.NewPath("atespace"), "")},
+	}, {
+		name: "invalid atespace: uppercase",
+		obj:  valid(func(r *ateletpb.StopWorkloadRequest) { r.Atespace = "Team-A" }),
+		want: field.ErrorList{field.Invalid(field.NewPath("atespace"), nil, "").WithOrigin("format=k8s-short-name")},
+	}, {
+		name: "missing actor_name",
+		obj:  valid(func(r *ateletpb.StopWorkloadRequest) { r.ActorName = "" }),
+		want: field.ErrorList{field.Required(field.NewPath("actor_name"), "")},
+	}, {
+		name: "invalid actor_name: path escape",
+		obj:  valid(func(r *ateletpb.StopWorkloadRequest) { r.ActorName = "../escape" }),
+		want: field.ErrorList{field.Invalid(field.NewPath("actor_name"), nil, "").WithOrigin("format=k8s-short-name")},
+	}, {
+		name: "missing actor_uid",
+		obj:  valid(func(r *ateletpb.StopWorkloadRequest) { r.ActorUid = "" }),
+		want: field.ErrorList{field.Required(field.NewPath("actor_uid"), "")},
+	}, {
+		name: "invalid actor_uid: not a uuid",
+		obj:  valid(func(r *ateletpb.StopWorkloadRequest) { r.ActorUid = "not-a-uuid" }),
+		want: field.ErrorList{field.Invalid(field.NewPath("actor_uid"), nil, "").WithOrigin("format=k8s-uuid")},
+	}, {
+		name: "invalid actor_template_atespace: uppercase",
+		obj:  valid(func(r *ateletpb.StopWorkloadRequest) { r.ActorTemplateAtespace = "Team-A" }),
+		want: field.ErrorList{field.Invalid(field.NewPath("actor_template_atespace"), nil, "").WithOrigin("format=k8s-short-name")},
+	}, {
+		name: "invalid actor_template_name: trailing dash",
+		obj:  valid(func(r *ateletpb.StopWorkloadRequest) { r.ActorTemplateName = "tmpl-" }),
+		want: field.ErrorList{field.Invalid(field.NewPath("actor_template_name"), nil, "").WithOrigin("format=k8s-short-name")},
+	}, {
+		name: "spec errors surface at the spec's path",
+		obj: valid(func(r *ateletpb.StopWorkloadRequest) {
+			r.Spec = &ateletpb.WorkloadSpec{Containers: []*ateletpb.Container{{Name: "_sandbox", Image: testDigestImage}}}
+		}),
+		want: field.ErrorList{field.Invalid(field.NewPath("spec", "containers").Index(0).Child("name"), nil, "").WithOrigin("format=k8s-short-name")},
+	}, {
+		name: "unset template identity is allowed",
+		obj: valid(func(r *ateletpb.StopWorkloadRequest) {
+			r.ActorTemplateAtespace = ""
+			r.ActorTemplateName = ""
+		}),
+	}, {
+		name: "unset spec is allowed",
+		obj:  valid(func(r *ateletpb.StopWorkloadRequest) { r.Spec = nil }),
+	}}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			assertValidateErr(t, ValidateStopWorkloadRequest(context.Background(), tt.obj), tt.want)
+		})
+	}
+}
 
 func TestValidateDetachActorRequest(t *testing.T) {
 	valid := func(mutate ...func(*ateletpb.DetachActorRequest)) *ateletpb.DetachActorRequest {

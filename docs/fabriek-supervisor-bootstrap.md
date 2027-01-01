@@ -25,6 +25,9 @@ again. If the snapshot records a different template UID, a suspend retry keeps
 its fidelity unless the current template has a supervisor bootstrap source and
 the snapshot records `MEMORY`. In that case, the retry records and requests
 `VOLUMES`. Resume limits snapshots from a different template UID to `VOLUMES`.
+An earlier release can have recorded a `ROOTFS` snapshot under the current
+template UID for a workload from an earlier protected template. Resume does not
+limit that snapshot. After an upgrade, delete such an actor.
 The golden actor, which the template reconciler names after the template UID,
 receives an empty protected volume and no token. Files in
 SystemInfo are excluded from snapshots, but file exclusion alone does not
@@ -151,10 +154,13 @@ runtime or atelet acknowledgement before retention cannot be reconstructed from
 absence. A worker that is gone or unreachable returns no acknowledgement, so the
 deletion completes without a receipt.
 
-A crash releases the assignment. A revert or a delete of a crashed protected
-actor sends Terminate to the worker of the crash with no activation. The worker
-then stops the sandbox and returns no acknowledgement, so the deletion completes
-without a receipt.
+A crash releases the assignment. When a lifecycle operation crashes the actor,
+ate-api then sends StopWorkload to the worker of the crash with no activation.
+It stops the sandbox and keeps the actor's snapshots. If ate-api cannot complete
+that stop, the sandbox stays until a revert or a delete. Both
+send Terminate to the worker of the crash with no activation. The worker returns
+no acknowledgement without an activation, so the deletion completes without a
+receipt.
 
 Deleting an actor that holds an activation requires an exact UID precondition
 before any state mutation. An old name-only deletion cannot delete a protected

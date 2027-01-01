@@ -148,7 +148,6 @@ func workloadSpecFromActorTemplate(actorTemplate *ateapi.ActorTemplate, actor *a
 
 // errVolumeNotProvisioned reports a mounted external volume with no CSI volume.
 var errVolumeNotProvisioned = errors.New("volume is not provisioned for the actor")
-
 // appendExternalVolumes maps template external volumes to resolved actor volumes
 // and appends them to workloadSpec if they are referenced in container
 // volumeMounts. volumePublishContexts carries the attachment metadata of the current

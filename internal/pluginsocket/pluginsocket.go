@@ -28,7 +28,6 @@ import (
 	"path/filepath"
 	"time"
 
-	"go.ate.dev/substrate/internal/apierror"
 	"go.opentelemetry.io/contrib/instrumentation/google.golang.org/grpc/otelgrpc"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/backoff"
@@ -37,6 +36,9 @@ import (
 	"google.golang.org/grpc/credentials/insecure"
 	healthpb "google.golang.org/grpc/health/grpc_health_v1"
 	"google.golang.org/grpc/status"
+
+	"go.ate.dev/substrate/internal/apierror"
+	"go.ate.dev/substrate/internal/unixsocket"
 )
 
 // ReadyWait is the ready wait servers pass to Dial or ReadyWaitOptions. It
@@ -67,13 +69,9 @@ func Listen(path string) (net.Listener, error) {
 	if err := os.Remove(path); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return nil, fmt.Errorf("while removing stale socket %s: %w", path, err)
 	}
-	lis, err := net.Listen("unix", path)
+	lis, err := unixsocket.Listen(path, 0o600)
 	if err != nil {
 		return nil, fmt.Errorf("while listening on %s: %w", path, err)
-	}
-	if err := os.Chmod(path, 0o600); err != nil {
-		lis.Close()
-		return nil, fmt.Errorf("while restricting socket %s: %w", path, err)
 	}
 	return lis, nil
 }

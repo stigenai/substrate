@@ -316,7 +316,7 @@ func (w *ActorWorkflow) ensureAteletSuspended(ctx context.Context, actorRef reso
 		if ctx.Err() == nil && status.Code(err) == codes.Aborted {
 			return wireFidelity, nil, apierror.Aborted("while calling atelet Checkpoint: %w", err)
 		}
-		return wireFidelity, nil, handleAteletError(ctx, w.store, actorRef, ateattr.OperationSuspend, "Checkpoint", false, err)
+		return wireFidelity, nil, w.handleAteletError(ctx, actorRef, ateattr.OperationSuspend, "Checkpoint", false, err)
 	}
 	return wireFidelity, resp.GetState(), nil
 }
@@ -402,17 +402,17 @@ func (w *ActorWorkflow) ensureSuspendedFinalized(ctx context.Context, actorRef r
 	if mode == suspendAsync {
 		// A local snapshot on an unknown node can never be found by the scheduler.
 		if latestActor.GetStatus().GetAssignedNode() == "" {
-			return nil, crashActorAndFail(ctx, w.store, actorRef, ateattr.OperationSuspend, crashMessageLocalSnapshotNodeUnknown)
+			return nil, w.crashActorAndFail(ctx, actorRef, ateattr.OperationSuspend, crashMessageLocalSnapshotNodeUnknown)
 		}
 		if snapshotAtLatestGeneration(latestActor.GetStatus()) == nil {
-			return nil, crashActorAndFail(ctx, w.store, actorRef, ateattr.OperationSuspend, crashMessageLocalSnapshotMissing)
+			return nil, w.crashActorAndFail(ctx, actorRef, ateattr.OperationSuspend, crashMessageLocalSnapshotMissing)
 		}
 	}
 	// Both modes mark the durable copy PENDING up front. Without it a sync
 	// suspend has nothing to mark COMPLETED, and atelet's background upload of
 	// an async suspend's snapshot could never be recorded.
 	if snapshotAtLatestGeneration(latestActor.GetStatus()).GetDurableSnapshot() == nil {
-		return nil, crashActorAndFail(ctx, w.store, actorRef, ateattr.OperationSuspend, crashMessageDurableSnapshotMissing)
+		return nil, w.crashActorAndFail(ctx, actorRef, ateattr.OperationSuspend, crashMessageDurableSnapshotMissing)
 	}
 
 	// A state that conflicts with the record, or carries invalid capabilities,
@@ -427,7 +427,7 @@ func (w *ActorWorkflow) ensureSuspendedFinalized(ctx context.Context, actorRef r
 		if errors.Is(err, errSnapshotCapabilitiesInvalid) {
 			msg = crashMessageSnapshotCapabilitiesInvalid
 		}
-		return nil, crashActorAndFail(ctx, w.store, actorRef, ateattr.OperationSuspend, msg)
+		return nil, w.crashActorAndFail(ctx, actorRef, ateattr.OperationSuspend, msg)
 	}
 
 	// 1. Free the worker and finalize the actor in one write: record its new

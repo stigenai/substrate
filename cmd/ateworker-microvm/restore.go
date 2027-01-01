@@ -260,7 +260,9 @@ func (s *AteWorkerService) restoreMemoryFidelity(ctx context.Context, p actorBoo
 			s.cleanupFailedRestoreRootfs(cleanupCtx, actorUID, p.actorDirs)
 		}
 	}()
-	s.cleanupSandboxState(ctx, actorUID)
+	if err := s.cleanupSandboxState(ctx, actorUID); err != nil {
+		return err
+	}
 
 	// Repoint the snapshot's per-actor paths to this actor's: its VMDir
 	// sockets and files, and the kernel and guest image atelet staged under
@@ -559,11 +561,13 @@ func maybeDropStagedMemoryImage(ctx context.Context, restoreDir, memMode string,
 // the host for the actor's rootfs, mirroring teardownActor: it sweeps the
 // sandbox state (detaching the merged rootfs overlays), removes the rootfs
 // upper dir re-materialized from the snapshot, and detaches the bundle rootfs
-// overlays mounted by buildActorContainers. The caller must have stopped the
-// actor's VMM and virtiofsd and drained the upper dir's untar first.
+// overlays mounted by buildActorContainers. If the sandbox sweep fails, it
+// keeps the upper dir. The caller must have stopped the actor's VMM and
+// virtiofsd and drained the upper dir's untar first.
 func (s *AteWorkerService) cleanupFailedRestoreRootfs(ctx context.Context, actorUID string, actorDirs *ateworkerpb.ActorDirs) {
-	s.cleanupSandboxState(ctx, actorUID)
-	if err := imagecache.RemoveAllWritable(rootfsUpperDir(actorDirs)); err != nil {
+	if err := s.cleanupSandboxState(ctx, actorUID); err != nil {
+		slog.WarnContext(ctx, "Keeping the sandbox dirs and rootfs upper dir after Restore failure", slog.String("actorUID", actorUID), slog.Any("err", err))
+	} else if err := imagecache.RemoveAllWritable(rootfsUpperDir(actorDirs)); err != nil {
 		slog.WarnContext(ctx, "Failed to remove rootfs upper dir after Restore failure", slog.String("actorUID", actorUID), slog.Any("err", err))
 	}
 	if err := imagecache.UnmountBundlesUnder(actorDirs.GetOciBundleDir()); err != nil {
@@ -575,7 +579,8 @@ func (s *AteWorkerService) cleanupFailedRestoreRootfs(ctx context.Context, actor
 // reach its kata-agent before the workload serves any inbound traffic. Because
 // the restoreMemoryFidelity and RestoreWorkload defers tear down the VMM,
 // virtiofsd, rootfs mounts, network, and hosted-actor slot on the way out, the
-// failed attempt leaves no worker-local state behind and is safe for the caller
+// failed attempt leaves no worker-local state behind (unless the cgroup kill
+// fails, which keeps the sandbox dirs and upper dir) and is safe for the caller
 // to retry (re-staging the snapshot if it was dropped above). When the caller's
 // own context ended, wrap ctx.Err() so the server reports the context status
 // instead.

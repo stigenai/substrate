@@ -228,24 +228,24 @@ func parseBytes(raw []byte) (int64, error) {
 	return strconv.ParseInt(strings.TrimSpace(string(raw)), 10, 64)
 }
 
-// KillActorLeaf kills every process in the named leaf, including any they
-// forked, and waits until the leaf is empty or ctx is done. A missing leaf, or a
-// kernel without cgroup.kill, has nothing done.
-func KillActorLeaf(ctx context.Context, name string) error {
-	return KillLeafUnder(ctx, Root, name)
-}
-
-// KillLeafUnder is KillActorLeaf for a leaf under root rather than Root.
+// KillLeafUnder kills every process in the named leaf under root, including any
+// they forked, and waits until the leaf is empty or ctx is done. A missing leaf
+// has nothing done. A leaf without cgroup.kill is an error unless it is empty.
 func KillLeafUnder(ctx context.Context, root, name string) error {
 	path, err := actorLeafPath(root, name)
 	if err != nil {
 		return err
 	}
 	if err := writeExisting(filepath.Join(path, "cgroup.kill"), "1"); err != nil {
-		if errors.Is(err, fs.ErrNotExist) {
+		if !errors.Is(err, fs.ErrNotExist) {
+			return fmt.Errorf("while killing cgroup %q: %w", path, err)
+		}
+		// The leaf is gone, or the kernel has no cgroup.kill.
+		events, readErr := os.ReadFile(filepath.Join(path, "cgroup.events"))
+		if errors.Is(readErr, fs.ErrNotExist) || strings.Contains(string(events), "populated 0") {
 			return nil
 		}
-		return fmt.Errorf("while killing cgroup %q: %w", path, err)
+		return fmt.Errorf("while killing cgroup %q, which is not known to be empty: %w", path, errors.Join(err, readErr))
 	}
 	ticker := time.NewTicker(5 * time.Millisecond)
 	defer ticker.Stop()

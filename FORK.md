@@ -126,6 +126,15 @@ lists each topic that edits upstream files. The status of each topic is
 `hack/fork/fork.sh series` shows the commits of each topic. Topics that have only
 new files have no entry: `aws`, `static-worker` and `layerfs-e2e`.
 
+### ate-setup-version-tests
+
+- **Status:** `candidate`
+- **Upstream files:** `cmd/ate-setup/internal/ko/ko_test.go` and
+  `cmd/ate-setup/internal/steps/version_test.go`.
+- **Reason:** Git can find the outer checkout when a test uses a temporary
+  directory inside it. The tests set a Git ceiling to stop that search.
+- **Remove when:** an upstream release includes the test fix.
+
 ### fork-meta
 
 - **Status:** `fork-only`
@@ -437,11 +446,16 @@ new files have no entry: `aws`, `static-worker` and `layerfs-e2e`.
 ### crash-worker-cleanup
 
 - **Status:** `candidate`
-- **Upstream files:** `api/ateapi/v1/ateapi.proto` and the generated code, and
-  `cmd/ateapi/internal/controlapi/{crash,workflow_delete,workflow_worker_delete}.go`
-  and a comment in `cmd/atelet/main.go`.
-- **Reason:** a crash releases the worker but sends no stop. After a lost Restore
-  reply, revert and delete then named no worker, and the sandbox stayed.
+- **Upstream files:** `api/ateapi/v1/ateapi.proto`,
+  `internal/proto/ateletpb/atelet.proto` and their generated code,
+  `cmd/ateapi/internal/controlapi/{crash,workflow,workflow_delete,workflow_resume,workflow_suspend,workflow_worker_delete}.go`,
+  `cmd/atelet/main.go`, `cmd/atelet/internal/apivalidation` and
+  `cmd/ateapi/internal/functionaltest/harness/atelet.go`.
+- **Reason:** upstream releases the worker of a crashed actor and leaves the
+  sandbox on it. After a lost Restore reply, revert and delete then named no
+  worker, and the sandbox stayed. The fork stops the sandbox after the crash
+  with the atelet `StopWorkload` RPC, which keeps the snapshots, and names the
+  crash worker in revert and delete.
 - **Remove when:** upstream stops the sandbox of a crashed actor.
 
 ### egress-e2e-capacity

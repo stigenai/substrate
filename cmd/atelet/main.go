@@ -69,6 +69,7 @@ import (
 	"go.ate.dev/substrate/internal/serverboot/pprofserver"
 	"go.ate.dev/substrate/internal/substratex509"
 	"go.ate.dev/substrate/internal/supervisortermination"
+	"go.ate.dev/substrate/internal/unixsocket"
 	"go.ate.dev/substrate/internal/version"
 	"go.ate.dev/substrate/internal/volume"
 	"go.ate.dev/substrate/pkg/client/clientset/versioned"
@@ -538,14 +539,11 @@ func main() {
 	if err := os.Remove(nodepath.WorkerSupportSocket); err != nil && !errors.Is(err, os.ErrNotExist) {
 		serverboot.Fatal(ctx, "Failed to remove stale credential broker socket", err)
 	}
-	workerFacingLis, err := net.Listen("unix", nodepath.WorkerSupportSocket)
+	workerFacingLis, err := unixsocket.Listen(nodepath.WorkerSupportSocket, 0o600)
 	if err != nil {
 		serverboot.Fatal(ctx, "Failed to listen for credential broker", err)
 	}
 	defer workerFacingLis.Close()
-	if err := os.Chmod(nodepath.WorkerSupportSocket, 0o600); err != nil {
-		serverboot.Fatal(ctx, "Failed to restrict credential broker socket", err)
-	}
 
 	workerFacingSrv := grpc.NewServer(grpc.Creds(credentials.NewTLS(workerFacingTLS)))
 

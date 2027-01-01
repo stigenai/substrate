@@ -23,6 +23,8 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+
+	"go.ate.dev/substrate/internal/unixsocket"
 )
 
 // Listen binds the SDS socket. There is no TCP alternative on purpose: leaf
@@ -35,14 +37,10 @@ func Listen(uds string) (net.Listener, error) {
 	if err := os.MkdirAll(filepath.Dir(uds), 0o755); err != nil {
 		return nil, fmt.Errorf("creating socket directory: %w", err)
 	}
-	lis, err := net.Listen("unix", uds)
+	// Only the proxy should be able to ask for certificates.
+	lis, err := unixsocket.Listen(uds, 0o600)
 	if err != nil {
 		return nil, fmt.Errorf("listening on %s: %w", uds, err)
-	}
-	// Only the proxy should be able to ask for certificates.
-	if err := os.Chmod(uds, 0o600); err != nil {
-		lis.Close()
-		return nil, fmt.Errorf("restricting socket permissions: %w", err)
 	}
 	return lis, nil
 }

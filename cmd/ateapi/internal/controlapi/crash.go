@@ -25,6 +25,7 @@ import (
 	"go.ate.dev/substrate/internal/actorevent"
 	"go.ate.dev/substrate/internal/apierror"
 	"go.ate.dev/substrate/internal/ateattr"
+	"go.ate.dev/substrate/internal/proto/ateletpb"
 	"go.ate.dev/substrate/internal/resources"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
@@ -85,11 +86,11 @@ func ateletErrorCrashesActor(ctx context.Context, isTerminateRPC bool, err error
 // handleAteletError handles an error from the atelet call rpc made for opName.
 // It crashes the actor if ateletErrorCrashesActor says so, and otherwise
 // returns the error for the operation to be retried.
-func handleAteletError(ctx context.Context, st crashActorStore, actorRef resources.ActorRef, opName, rpc string, isTerminateRPC bool, err error) error {
+func (w *ActorWorkflow) handleAteletError(ctx context.Context, actorRef resources.ActorRef, opName, rpc string, isTerminateRPC bool, err error) error {
 	if ateletErrorCrashesActor(ctx, isTerminateRPC, err) {
 		slog.LogAttrs(ctx, slog.LevelError, "Setting Actor to crashed due to Atelet error",
 			append(ateattr.ActorRefLogAttrs(actorRef), slog.Any("err", err))...)
-		if cerr := crashActor(ctx, st, actorRef, opName, ateletCrashMessage(rpc, err)); cerr != nil {
+		if cerr := w.crashActorAndStop(ctx, actorRef, opName, ateletCrashMessage(rpc, err)); cerr != nil {
 			return cerr
 		}
 		return fmt.Errorf("actor %s crashed: %w", actorRef, err)
@@ -109,22 +110,100 @@ func handleAteletError(ctx context.Context, st crashActorStore, actorRef resourc
 // crashActorAndFail crashes the actor for a workflow step that found its
 // record in a state no retry can recover from, and returns the error the step
 // fails with: FailedPrecondition once the crash is committed, since retrying
-// the operation is pointless, or crashActor's own error if the crash did not
+// the operation is pointless, or crashActorAndStop's error if the crash did not
 // commit, so the caller retries and the retry crashes the actor again.
-func crashActorAndFail(ctx context.Context, st crashActorStore, actorRef resources.ActorRef, opName, message string) error {
-	if err := crashActor(ctx, st, actorRef, opName, message); err != nil {
+func (w *ActorWorkflow) crashActorAndFail(ctx context.Context, actorRef resources.ActorRef, opName, message string) error {
+	if err := w.crashActorAndStop(ctx, actorRef, opName, message); err != nil {
 		return err
 	}
 	return apierror.FailedPrecondition("actor %s is CRASHED: %s", actorRef, message)
 }
 
+// crashActorAndStop is crashActor followed by a best-effort stop of the
+// sandbox that the crash left on its worker. The stop runs only after the crash
+// commits, under the actor lease of ctx.
+func (w *ActorWorkflow) crashActorAndStop(ctx context.Context, actorRef resources.ActorRef, opName, message string) error {
+	crashed, err := commitCrash(ctx, w.store, actorRef, opName, message)
+	if err != nil {
+		return err
+	}
+	if crashed != nil {
+		w.stopCrashedSandbox(ctx, actorRef, crashed)
+	}
+	return nil
+}
+
+// stopCrashedSandbox stops the sandbox of the crashed actor on the worker of
+// the crash, and keeps the actor's snapshots. A stop that fails is only logged:
+// a revert or a delete stops the sandbox later.
+func (w *ActorWorkflow) stopCrashedSandbox(ctx context.Context, actorRef resources.ActorRef, actor *ateapi.Actor) {
+	nodeName := actor.GetStatus().GetAssignedNode()
+	workerPodUID := actor.GetStatus().GetCrash().GetWorkerPodUid()
+	// The actor had no worker, so there is no sandbox to stop.
+	if nodeName == "" || workerPodUID == "" {
+		return
+	}
+	ctx, cancel := context.WithTimeout(ctx, w.crashStopTimeout)
+	defer cancel()
+
+	attrs := append(ateattr.ActorRefLogAttrs(actorRef), slog.String("node", nodeName), slog.String("workerPodUID", workerPodUID))
+	if err := w.stopWorkload(ctx, actorRef, actor, nodeName, workerPodUID); err != nil {
+		slog.LogAttrs(ctx, slog.LevelWarn, "Failed to stop the sandbox of a crashed actor", append(attrs, slog.Any("err", err))...)
+		return
+	}
+	slog.LogAttrs(ctx, slog.LevelInfo, "StopWorkload RPC succeeded for a crashed actor", attrs...)
+}
+
+// stopWorkload calls StopWorkload on the atelet of nodeName.
+func (w *ActorWorkflow) stopWorkload(ctx context.Context, actorRef resources.ActorRef, actor *ateapi.Actor, nodeName, workerPodUID string) (err error) {
+	ctx, done := stepSpan(ctx, "CallAteletStopWorkload")
+	defer func() { err = done(err) }()
+
+	conn, err := w.dialer.DialForAteletOnNode(nodeName)
+	if err != nil {
+		return fmt.Errorf("while connecting to atelet on node %q: %w", nodeName, err)
+	}
+	// A template that cannot be read gets the fallback spec, which is enough to
+	// stop the sandbox.
+	actorTemplate, err := resolveActorTemplate(ctx, w.store, actor)
+	if err != nil {
+		slog.WarnContext(ctx, "could not read the actor template to stop a crashed actor", slog.Any("actor", actorRef), slog.Any("err", err))
+	}
+	spec, err := w.teardownWorkloadSpec(ctx, actorRef, actor, actorTemplate)
+	if err != nil {
+		return err
+	}
+	// As in terminateAtelet, a worker refuses an activation that does not match
+	// the one it hosts.
+	spec.SupervisorActivation = nil
+
+	_, err = ateletpb.NewAteletClient(conn).StopWorkload(ctx, &ateletpb.StopWorkloadRequest{
+		WorkerPodUid:          workerPodUID,
+		Atespace:              actor.GetMetadata().GetAtespace(),
+		ActorName:             actor.GetMetadata().GetName(),
+		ActorUid:              actor.GetMetadata().GetUid(),
+		ActorTemplateAtespace: actor.GetActorTemplate().GetAtespace(),
+		ActorTemplateName:     actor.GetActorTemplate().GetName(),
+		Spec:                  spec,
+	})
+	return err
+}
+
 // crashActor moves the actor to CRASHED state and frees the worker it was
 // assigned to, if any, so the worker can host other actors. message is
-// recorded in the actor's status.
+// recorded in the actor's status. It does not stop a sandbox on the worker; a
+// workflow that must stop it calls crashActorAndStop.
 func crashActor(ctx context.Context, st crashActorStore, actorRef resources.ActorRef, opName, message string) error {
+	_, err := commitCrash(ctx, st, actorRef, opName, message)
+	return err
+}
+
+// commitCrash is crashActor that also returns the crashed actor, or nil when
+// the actor was already CRASHED.
+func commitCrash(ctx context.Context, st crashActorStore, actorRef resources.ActorRef, opName, message string) (*ateapi.Actor, error) {
 	actor, err := st.GetActor(ctx, actorRef)
 	if err != nil {
-		return fmt.Errorf("while loading actor to crash: %w", err)
+		return nil, fmt.Errorf("while loading actor to crash: %w", err)
 	}
 
 	// An actor crashed by a writer that took over after this workflow lost its
@@ -139,12 +218,12 @@ func crashActor(ctx context.Context, st crashActorStore, actorRef resources.Acto
 
 	// The worker is released in the same write, so a failure leaves both the
 	// actor and its assignment for the caller's retry.
-	if _, err := st.UpdateActorAndRelease(ctx, actorRef, store.PreconditionFrom(actor), func(toUpdate *ateapi.Actor) error {
+	crashed, err := st.UpdateActorAndRelease(ctx, actorRef, store.PreconditionFrom(actor), func(toUpdate *ateapi.Actor) error {
 		toUpdate.Status.State = ateapi.ActorState_ACTOR_STATE_CRASHED
 		if !wasAlreadyCrashed {
 			toUpdate.Status.Crash = newActorCrash(opName, message)
-			// The only record of the worker after the release below. Revert
-			// and delete use it to stop a sandbox that stayed there.
+			// The only record of the worker after the release below. The stop
+			// that follows a crash uses it, and so do revert and delete.
 			toUpdate.Status.Crash.WorkerPodUid = toUpdate.GetStatus().GetWorkerAssignment().GetWorkerPodUid()
 		}
 
@@ -154,16 +233,18 @@ func crashActor(ctx context.Context, st crashActorStore, actorRef resources.Acto
 		// failed workflow steps must never promote them to COMPLETED.
 		toUpdate.Status.WorkerAssignment = nil
 		return nil
-	}); err != nil {
-		return fmt.Errorf("while marking actor crashed: %w", actorWriteError(actorRef, actor.GetMetadata().GetUid(), err))
+	})
+	if err != nil {
+		return nil, fmt.Errorf("while marking actor crashed: %w", actorWriteError(actorRef, actor.GetMetadata().GetUid(), err))
+	}
+	if wasAlreadyCrashed {
+		return nil, nil
 	}
 
 	// Count the crash only once it has committed.
-	if !wasAlreadyCrashed {
-		logActorCrashed(ctx, actor, opName)
-		recordActorCrash(ctx, crashAttrs)
-	}
-	return nil
+	logActorCrashed(ctx, actor, opName)
+	recordActorCrash(ctx, crashAttrs)
+	return crashed, nil
 }
 
 // newActorCrash records a crash that happens now, prefixing message with the

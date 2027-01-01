@@ -15,6 +15,7 @@
 package functionaltest
 
 import (
+	"context"
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
@@ -1123,8 +1124,8 @@ func TestResumeActor_ValidationError(t *testing.T) {
 // assignment, still assigned to the worker's node. Its status.crash is set: a
 // message naming the atelet Restore and the atelet's error, and a crash time.
 // It is otherwise unchanged. The worker is left with no allocation and no
-// assignments, and the atelet runs no sandbox. The resume retries while
-// ate-api catches up.
+// assignments. The atelet receives a Restore and then a StopWorkload, and runs
+// no sandbox. The resume retries while ate-api catches up.
 func TestResumeActor_RestoreFails(t *testing.T) {
 	t.Parallel()
 	h := harness.New(t)
@@ -1169,7 +1170,7 @@ func TestResumeActor_RestoreFails(t *testing.T) {
 	if diff := cmp.Diff(&ateapi.ListWorkerActorAssignmentsResponse{}, assignments, protocmp.Transform()); diff != "" {
 		t.Errorf("worker assignments after a failed Restore (-want +got):\n%s", diff)
 	}
-	assertCalls(t, rec, harness.AteletRestore)
+	assertCalls(t, rec, harness.AteletRestore, harness.AteletStopWorkload)
 	if diff := cmp.Diff([]harness.Sandbox{}, node.Atelet.Sandboxes()); diff != "" {
 		t.Errorf("sandboxes after a failed Restore (-want +got):\n%s", diff)
 	}
@@ -1793,7 +1794,8 @@ func remakeTemplate(t *testing.T, h *harness.Harness, pool *harness.WorkerPool, 
 }
 
 // assertRefusedForTemplate resumes before, which is RESUMING, and checks that
-// ate-api crashes it for its changed template without a call to the atelet.
+// ate-api crashes it for its changed template. The only atelet call is the
+// StopWorkload that follows the crash.
 func assertRefusedForTemplate(t *testing.T, h *harness.Harness, node *harness.Node, before *ateapi.Actor) {
 	t.Helper()
 	ref := harness.ActorRef(before)
@@ -1805,7 +1807,7 @@ func assertRefusedForTemplate(t *testing.T, h *harness.Harness, node *harness.No
 	if status.Code(err) != codes.FailedPrecondition {
 		t.Errorf("ResumeActor after the template was made again = %v, want FailedPrecondition", err)
 	}
-	assertCalls(t, rec)
+	assertCalls(t, rec, harness.AteletStopWorkload)
 	want := mutated(before, func(a *ateapi.Actor) {
 		a.Status.State = ateapi.ActorState_ACTOR_STATE_CRASHED
 		a.Status.WorkerAssignment = nil
@@ -1850,8 +1852,8 @@ func TestResumeActor_RetrySupervisor(t *testing.T) {
 // name and spec, and the actor is resumed again. The request fails with
 // FAILED_PRECONDITION, the actor becomes CRASHED with no worker assignment and
 // a crash message naming the template change, its worker is released, and the
-// atelet receives no call. A revert and a resume then succeed (OK), and the
-// actor is RUNNING with a new activation for the new template.
+// atelet receives only a StopWorkload. A revert and a resume then succeed (OK),
+// and the actor is RUNNING with a new activation for the new template.
 func TestResumeActor_RetrySupervisorTemplateRemade(t *testing.T) {
 	t.Parallel()
 	h := harness.New(t)
@@ -1884,7 +1886,7 @@ func TestResumeActor_RetrySupervisorTemplateRemade(t *testing.T) {
 // name as an ordinary template, and the actor is resumed again. The request
 // fails with FAILED_PRECONDITION, the actor becomes CRASHED with no worker
 // assignment and a crash message naming the template change, its worker is
-// released, and the atelet receives no call.
+// released, and the atelet receives only a StopWorkload.
 func TestResumeActor_RetrySupervisorTemplateRemadeOrdinary(t *testing.T) {
 	t.Parallel()
 	h := harness.New(t)
@@ -4405,4 +4407,218 @@ func TestSuspendAndResumeActor_RequiredCapabilities(t *testing.T) {
 		t.Errorf("resumed actor (-want +got):\n%s", diff)
 	}
 	assertCalls(t, rec, harness.AteletRestore)
+}
+
+// The assigned worker becomes ineligible.
+// Resume crashes the actor and stops its sandbox. The snapshot and peer sandbox remain.
+func TestCrash_StopsSandboxIneligibleWorker(t *testing.T) {
+	t.Parallel()
+	checkCrashStopsSandbox(t, false, func(t *testing.T, h *harness.Harness, pool *harness.WorkerPool, w *harness.Worker, tmpl *ateapi.ActorTemplate) {
+		makeIneligible(t, h, w)
+	}, harness.AteletStopWorkload)
+}
+
+// The assigned worker drains.
+// Resume crashes the actor and stops its sandbox. The snapshot and peer sandbox remain.
+func TestCrash_StopsSandboxDrainingWorker(t *testing.T) {
+	t.Parallel()
+	checkCrashStopsSandbox(t, false, func(t *testing.T, h *harness.Harness, pool *harness.WorkerPool, w *harness.Worker, tmpl *ateapi.ActorTemplate) {
+		w.Drain()
+	}, harness.AteletStopWorkload)
+}
+
+// A protected template replaces the ordinary actor template.
+// Resume crashes the actor and stops its sandbox. The snapshot and peer sandbox remain.
+func TestCrash_StopsSandboxProtectedReplacement(t *testing.T) {
+	t.Parallel()
+	checkCrashStopsSandbox(t, false, func(t *testing.T, h *harness.Harness, pool *harness.WorkerPool, w *harness.Worker, tmpl *ateapi.ActorTemplate) {
+		remakeTemplate(t, h, pool, w.Node, tmpl, protectedSupervisor)
+		w.Drain()
+	}, harness.AteletStopWorkload)
+}
+
+// The protected supervisor template changes.
+// Resume crashes the actor and stops its sandbox. The snapshot and peer sandbox remain.
+func TestCrash_StopsSandboxChangedSupervisor(t *testing.T) {
+	t.Parallel()
+	checkCrashStopsSandbox(t, true, func(t *testing.T, h *harness.Harness, pool *harness.WorkerPool, w *harness.Worker, tmpl *ateapi.ActorTemplate) {
+		remakeTemplate(t, h, pool, w.Node, tmpl, protectedSupervisor)
+	}, harness.AteletStopWorkload)
+}
+
+// Restore returns a sandbox error.
+// Resume crashes the actor and stops its sandbox. The snapshot and peer sandbox remain.
+func TestCrash_StopsSandboxRestoreError(t *testing.T) {
+	t.Parallel()
+	checkCrashStopsSandbox(t, false, func(t *testing.T, h *harness.Harness, pool *harness.WorkerPool, w *harness.Worker, tmpl *ateapi.ActorTemplate) {
+		w.Node.Atelet.On(harness.AteletRestore).FailNext(harness.ErrSandboxFailed)
+	}, harness.AteletRestore, harness.AteletStopWorkload)
+}
+
+func checkCrashStopsSandbox(t *testing.T, protected bool, breakResume func(t *testing.T, h *harness.Harness, pool *harness.WorkerPool, w *harness.Worker, tmpl *ateapi.ActorTemplate), wantCalls ...harness.AteletMethod) {
+	t.Helper()
+	h := harness.New(t)
+	as := h.CreateAtespace("team-a")
+	pool := h.CreateWorkerPool("pool1", nil)
+	node := h.Node("a")
+	w := h.AddWorker(pool, node, harness.WithActorCapacity(2))
+	var opts []harness.TemplateOption
+	if protected {
+		opts = append(opts, protectedSupervisor)
+	}
+	tmpl := h.NewTemplate(as, pool, opts...)
+	ref := harness.ActorRef(h.AsyncSuspendedActor(as, tmpl))
+	h.RunningActor(as, h.NewTemplate(as, pool))
+	wantSandboxes := node.Atelet.Sandboxes()
+	uid := h.GetActor(ref).GetMetadata().GetUid()
+	snapshot := node.Atelet.LocalSnapshot(uid)
+	if snapshot == "" {
+		t.Fatal("the node holds no local snapshot of the suspended actor")
+	}
+	loseRestoreReply(t, h, node, ref)
+	breakResume(t, h, pool, w, tmpl)
+	before := h.GetActor(ref)
+	rec := node.Atelet.RecordCalls()
+
+	crashByResume(t, h, ref)
+
+	assertCalls(t, rec, wantCalls...)
+	calls := rec.Calls()
+	if len(calls) == 0 {
+		t.FailNow()
+	}
+	stop, ok := calls[len(calls)-1].Request.(*ateletpb.StopWorkloadRequest)
+	if !ok {
+		t.FailNow()
+	}
+	if got := stop.GetWorkerPodUid(); got != w.Name {
+		t.Errorf("StopWorkload names worker %q, want %q", got, w.Name)
+	}
+	if got := stop.GetSpec().GetSupervisorActivation(); got != nil {
+		t.Errorf("StopWorkload has supervisor activation %v, want none", got)
+	}
+	if diff := cmp.Diff(wantSandboxes, node.Atelet.Sandboxes()); diff != "" {
+		t.Errorf("sandboxes on the node (-want +got):\n%s", diff)
+	}
+	if got := node.Atelet.LocalSnapshot(uid); got != snapshot {
+		t.Errorf("local snapshot = %q, want %q", got, snapshot)
+	}
+	want := mutated(before, func(a *ateapi.Actor) {
+		a.Status.State = ateapi.ActorState_ACTOR_STATE_CRASHED
+		a.Status.WorkerAssignment = nil
+		a.Status.Crash = &ateapi.ActorCrash{WorkerPodUid: w.Name}
+	})
+	if diff := cmp.Diff(want, h.GetActor(ref), protocmp.Transform(), ignoreVersion, ignoreUpdateTime,
+		protocmp.IgnoreFields(&ateapi.ActorCrash{}, "crash_time", "message")); diff != "" {
+		t.Errorf("crashed actor (-want +got):\n%s", diff)
+	}
+}
+
+// StopWorkload returns Internal. The actor keeps its crash reason and sandbox.
+// RevertActor then terminates the sandbox.
+func TestCrash_RevertAfterStopInternal(t *testing.T) {
+	t.Parallel()
+	checkCrashStopFailure(t, harness.ErrSandboxFailed, func(ctx context.Context, h *harness.Harness, ref *ateapi.ObjectRef) error {
+		_, err := h.Control.RevertActor(ctx, &ateapi.RevertActorRequest{Actor: ref})
+		return err
+	})
+}
+
+// StopWorkload returns Internal. The actor keeps its crash reason and sandbox.
+// DeleteActor then terminates the sandbox.
+func TestCrash_DeleteAfterStopInternal(t *testing.T) {
+	t.Parallel()
+	checkCrashStopFailure(t, harness.ErrSandboxFailed, func(ctx context.Context, h *harness.Harness, ref *ateapi.ObjectRef) error {
+		_, err := h.Control.DeleteActor(ctx, &ateapi.DeleteActorRequest{Actor: ref})
+		return err
+	})
+}
+
+// StopWorkload returns Unavailable. The actor keeps its crash reason and sandbox.
+// RevertActor then terminates the sandbox.
+func TestCrash_RevertAfterStopUnavailable(t *testing.T) {
+	t.Parallel()
+	checkCrashStopFailure(t, harness.ErrUnavailable, func(ctx context.Context, h *harness.Harness, ref *ateapi.ObjectRef) error {
+		_, err := h.Control.RevertActor(ctx, &ateapi.RevertActorRequest{Actor: ref})
+		return err
+	})
+}
+
+// StopWorkload returns Unavailable. The actor keeps its crash reason and sandbox.
+// DeleteActor then terminates the sandbox.
+func TestCrash_DeleteAfterStopUnavailable(t *testing.T) {
+	t.Parallel()
+	checkCrashStopFailure(t, harness.ErrUnavailable, func(ctx context.Context, h *harness.Harness, ref *ateapi.ObjectRef) error {
+		_, err := h.Control.DeleteActor(ctx, &ateapi.DeleteActorRequest{Actor: ref})
+		return err
+	})
+}
+
+// StopWorkload returns Unimplemented. The actor keeps its crash reason and sandbox.
+// RevertActor then terminates the sandbox.
+func TestCrash_RevertAfterStopUnimplemented(t *testing.T) {
+	t.Parallel()
+	checkCrashStopFailure(t, status.New(codes.Unimplemented, "unknown method StopWorkload"), func(ctx context.Context, h *harness.Harness, ref *ateapi.ObjectRef) error {
+		_, err := h.Control.RevertActor(ctx, &ateapi.RevertActorRequest{Actor: ref})
+		return err
+	})
+}
+
+// StopWorkload returns Unimplemented. The actor keeps its crash reason and sandbox.
+// DeleteActor then terminates the sandbox.
+func TestCrash_DeleteAfterStopUnimplemented(t *testing.T) {
+	t.Parallel()
+	checkCrashStopFailure(t, status.New(codes.Unimplemented, "unknown method StopWorkload"), func(ctx context.Context, h *harness.Harness, ref *ateapi.ObjectRef) error {
+		_, err := h.Control.DeleteActor(ctx, &ateapi.DeleteActorRequest{Actor: ref})
+		return err
+	})
+}
+
+func checkCrashStopFailure(t *testing.T, failure *status.Status, cleanup func(context.Context, *harness.Harness, *ateapi.ObjectRef) error) {
+	t.Helper()
+	h := harness.New(t)
+	as := h.CreateAtespace("team-a")
+	pool := h.CreateWorkerPool("pool1", nil)
+	node := h.Node("a")
+	w := h.AddWorker(pool, node)
+	tmpl := h.NewTemplate(as, pool)
+	ref := harness.ActorRef(h.NewActor(as, tmpl))
+	loseRestoreReply(t, h, node, ref)
+	remakeTemplate(t, h, pool, node, tmpl, protectedSupervisor)
+	w.Drain()
+	wantSandboxes := node.Atelet.Sandboxes()
+	before := h.GetActor(ref)
+	node.Atelet.On(harness.AteletStopWorkload).FailNext(failure)
+	crashCalls := node.Atelet.RecordCalls()
+
+	_, err := h.Control.ResumeActor(t.Context(), &ateapi.ResumeActorRequest{Actor: ref})
+
+	if status.Code(err) != codes.Aborted {
+		t.Errorf("ResumeActor = %v, want Aborted", err)
+	}
+	assertCalls(t, crashCalls, harness.AteletStopWorkload)
+	want := mutated(before, func(a *ateapi.Actor) {
+		a.Status.State = ateapi.ActorState_ACTOR_STATE_CRASHED
+		a.Status.WorkerAssignment = nil
+		a.Status.Crash = &ateapi.ActorCrash{WorkerPodUid: w.Name, Message: "resume failed: assigned worker is draining"}
+	})
+	if diff := cmp.Diff(want, h.GetActor(ref), protocmp.Transform(), ignoreVersion, ignoreUpdateTime,
+		protocmp.IgnoreFields(&ateapi.ActorCrash{}, "crash_time")); diff != "" {
+		t.Errorf("crashed actor (-want +got):\n%s", diff)
+	}
+	if diff := cmp.Diff(wantSandboxes, node.Atelet.Sandboxes()); diff != "" {
+		t.Errorf("sandboxes after a failed stop (-want +got):\n%s", diff)
+	}
+	rec := node.Atelet.RecordCalls()
+
+	if err := cleanup(t.Context(), h, ref); err != nil {
+		t.Fatal(err)
+	}
+
+	if got := onlyCall[*ateletpb.TerminateRequest](t, rec).GetWorkerPodUid(); got != w.Name {
+		t.Errorf("Terminate names worker %q, want %q", got, w.Name)
+	}
+	if got := sandboxUIDs(node); len(got) != 0 {
+		t.Errorf("sandboxes on the node = %v, want none", got)
+	}
 }

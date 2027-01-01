@@ -54,6 +54,11 @@ func ValidateTerminateRequest(ctx context.Context, req *ateletpb.TerminateReques
 	return Validate_TerminateRequest(ctx, operation.Operation{Type: operation.Create}, nil, req, nil)
 }
 
+// ValidateStopWorkloadRequest runs the generated validation for req.
+func ValidateStopWorkloadRequest(ctx context.Context, req *ateletpb.StopWorkloadRequest) field.ErrorList {
+	return Validate_StopWorkloadRequest(ctx, operation.Operation{Type: operation.Create}, nil, req, nil)
+}
+
 // ValidateCheckpointRequest runs the generated validation for req.
 func ValidateCheckpointRequest(ctx context.Context, req *ateletpb.CheckpointRequest) field.ErrorList {
 	return Validate_CheckpointRequest(ctx, operation.Operation{Type: operation.Create}, nil, req, nil)

@@ -87,8 +87,9 @@ func sandboxUIDs(node *harness.Node) []string {
 }
 
 // A Restore starts the sandbox and its reply is lost. The next resume crashes
-// the actor, which releases the worker. A revert or a delete then stops the
-// sandbox on that worker, and leaves the sandbox of another actor on it.
+// the actor, which releases the worker, and the stop at the crash fails. A
+// revert or a delete then stops the sandbox on that worker, and leaves the
+// sandbox of another actor on it.
 func TestCrashedResume_StopsSandboxOnItsWorker(t *testing.T) {
 	t.Parallel()
 	tests := []struct {
@@ -125,6 +126,8 @@ func TestCrashedResume_StopsSandboxOnItsWorker(t *testing.T) {
 			ref := harness.ActorRef(h.NewActor(as, tmpl))
 			loseRestoreReply(t, h, node, ref)
 			makeIneligible(t, h, w)
+			// The stop at the crash fails, so the cleanup must stop the sandbox.
+			node.Atelet.On(harness.AteletStopWorkload).FailNext(harness.ErrUnavailable)
 			crashByResume(t, h, ref)
 			rec := node.Atelet.RecordCalls()
 
@@ -156,6 +159,7 @@ func TestCrashedResume_StopsProtectedSandbox(t *testing.T) {
 	ref := harness.ActorRef(h.SuspendedActor(as, old))
 	loseRestoreReply(t, h, node, ref)
 	remakeTemplate(t, h, pool, node, old, protectedSupervisor)
+	node.Atelet.On(harness.AteletStopWorkload).FailNext(harness.ErrUnavailable)
 	crashByResume(t, h, ref)
 	rec := node.Atelet.RecordCalls()
 
@@ -187,6 +191,7 @@ func TestCrashedResume_RevertRetryNamesSameWorker(t *testing.T) {
 	ref := harness.ActorRef(h.NewActor(as, h.NewTemplate(as, pool)))
 	loseRestoreReply(t, h, node, ref)
 	makeIneligible(t, h, w)
+	node.Atelet.On(harness.AteletStopWorkload).FailNext(harness.ErrUnavailable)
 	crashByResume(t, h, ref)
 	crash := h.GetActor(ref).GetStatus().GetCrash()
 	node.Atelet.On(harness.AteletTerminate).FailNext(harness.ErrSandboxFailed)

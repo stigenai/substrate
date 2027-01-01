@@ -407,6 +407,7 @@ func testForkMigrationRejected(t *testing.T) {
 		"no key":          {noPolicy, "ALTER TABLE supervisor_terminations DROP CONSTRAINT supervisor_terminations_pkey"},
 		"nullable column": {noPolicy, "ALTER TABLE supervisor_terminations ALTER COLUMN proto DROP NOT NULL"},
 		"extra column":    {noPolicy, "ALTER TABLE supervisor_terminations ADD COLUMN extra text"},
+		"dropped column":  {noPolicy, "ALTER TABLE supervisor_terminations ADD COLUMN extra text; ALTER TABLE supervisor_terminations DROP COLUMN extra"},
 		"column type":     {noPolicy, "ALTER TABLE supervisor_terminations ALTER COLUMN atespace TYPE varchar"},
 		"key on another table": {noPolicy, `CREATE TABLE other (LIKE supervisor_terminations INCLUDING ALL);
 			ALTER TABLE supervisor_terminations DROP CONSTRAINT supervisor_terminations_pkey`},

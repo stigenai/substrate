@@ -15,11 +15,19 @@
 package deviceplugin
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"syscall"
 	"testing"
 )
+
+func TestServeAndRegisterListenError(t *testing.T) {
+	p := &Plugin{socketPrefix: filepath.Join(t.TempDir(), "missing", "p-")}
+	if _, err := p.serveAndRegister(context.Background()); err == nil {
+		t.Fatal("serveAndRegister succeeded without a socket directory")
+	}
+}
 
 // Only kubelet, which runs as root, connects to the socket. A loose umask
 // must not open it to other users.

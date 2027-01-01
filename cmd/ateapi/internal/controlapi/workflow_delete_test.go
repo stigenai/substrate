@@ -192,7 +192,7 @@ func TestEnsureAteletTerminated_NodeGone(t *testing.T) {
 func TestEnsureAteletTerminated_SpecError(t *testing.T) {
 	actorRef := resources.ActorRef{Atespace: "team-a", Name: "id1"}
 	for _, tc := range []struct {
-		name     string
+		name    string
 		volumes []*ateapi.ActorExternalVolume
 	}{
 		{

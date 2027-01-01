@@ -430,8 +430,9 @@ func testForkMigrationRejected(t *testing.T) {
 		"incomplete policy set": {5, "DROP INDEX external_volume_atespace_grants_policy_idx"},
 		"upstream 5 without policy set": {5, `DROP TABLE external_volume_atespace_grants, external_volume_all_atespace_grants,
 			external_volume_reference_policies`},
-		"policy table before 5": {4, "CREATE TABLE external_volume_all_atespace_grants (id integer)"},
-		"receipts before 5":     {4, string(readMigration(t, migrationFiles, "migrations/000005_supervisor_termination.sql").Data)},
+		"bad receipts after upstream 5": {5, "CREATE TABLE supervisor_terminations (id integer)"},
+		"policy table before 5":         {4, "CREATE TABLE external_volume_all_atespace_grants (id integer)"},
+		"receipts before 5":             {4, string(readMigration(t, migrationFiles, "migrations/000005_supervisor_termination.sql").Data)},
 		"function before 5": {4, `CREATE FUNCTION reject_supervisor_termination_mutation() RETURNS trigger
 			LANGUAGE plpgsql AS 'BEGIN RETURN NEW; END;'`},
 	} {

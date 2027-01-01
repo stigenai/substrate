@@ -12,7 +12,7 @@
 -- See the License for the specific language governing permissions and
 -- limitations under the License.
 -- This migration has its own ledger, fork_schema_migrations, and runs before
--- the upstream migrations. Up to v1.1.0-stigenai.2 the fork created these
+-- the upstream migrations. The v1.1.0 fork releases created these
 -- objects as version 5 of schema_migrations, which upstream v1.2 uses for the
 -- ReferencePolicy tables. This migration deletes that row, so upstream's
 -- migration 5 still runs. A normal migration must never write a ledger.
@@ -33,7 +33,7 @@ DECLARE
 BEGIN
     -- The ledger must hold exactly one applied row for each version 0 to top.
     IF to_regclass(target || '.schema_migrations') IS NOT NULL THEN
-        SELECT max(version_id),               count(*) = max(version_id) + 1
+        SELECT max(version_id),               min(version_id) = 0 AND count(*) = max(version_id) + 1
                    AND count(DISTINCT version_id) = count(*) AND bool_and(is_applied)
         INTO top, ledger_ok
         FROM schema_migrations;
@@ -74,6 +74,8 @@ BEGIN
             SELECT 1 FROM pg_trigger
             WHERE tgrelid = receipts AND tgname = 'supervisor_termination_immutable'
               AND tgfoid = reject AND tgenabled = 'O'
+              -- No WHEN condition and no column list, which narrow the trigger.
+              AND tgqual IS NULL AND cardinality(tgattr::int2[]) = 0
               -- FOR EACH ROW, BEFORE, DELETE and UPDATE
               AND tgtype = 1 + 2 + 8 + 16
         );

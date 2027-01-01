@@ -138,7 +138,7 @@ func upgrade(t *testing.T, pool *pgxpool.Pool) (forkApplied, upstreamApplied int
 	t.Helper()
 	forkApplied, err := migrateFork(t.Context(), pool, stagedForkMigrations())
 	if err != nil {
-		t.Errorf("apply fork migrations: %v", err)
+		t.Fatalf("apply fork migrations: %v", err)
 	}
 	return forkApplied, migrateUpstream(t, pool, upstreamMigrations(t))
 }
@@ -379,7 +379,7 @@ func databaseState(t *testing.T, pool *pgxpool.Pool) []string {
 }
 
 // testForkMigrationRejected covers states that the fork migration must not
-// change. The upstream migrations must not run after it fails.
+// change.
 func testForkMigrationRejected(t *testing.T) {
 	// Each case changes a copy of a database: a legacy one, or upstream
 	// migrations 1 to upstream.
@@ -398,11 +398,16 @@ func testForkMigrationRejected(t *testing.T) {
 		"empty ledger":               {noPolicy, "DELETE FROM schema_migrations"},
 		"version 6":                  {noPolicy, "INSERT INTO schema_migrations (version_id, is_applied) VALUES (6, true)"},
 		"version 6 without receipts": {4, "INSERT INTO schema_migrations (version_id, is_applied) VALUES (5, true), (6, true)"},
-		"wrong key":                  {noPolicy, "ALTER TABLE supervisor_terminations DROP CONSTRAINT supervisor_terminations_pkey, ADD PRIMARY KEY (atespace, actor_name)"},
-		"no key":                     {noPolicy, "ALTER TABLE supervisor_terminations DROP CONSTRAINT supervisor_terminations_pkey"},
-		"nullable column":            {noPolicy, "ALTER TABLE supervisor_terminations ALTER COLUMN proto DROP NOT NULL"},
-		"extra column":               {noPolicy, "ALTER TABLE supervisor_terminations ADD COLUMN extra text"},
-		"column type":                {noPolicy, "ALTER TABLE supervisor_terminations ALTER COLUMN atespace TYPE varchar"},
+		"negative version":           {noPolicy, "UPDATE schema_migrations SET version_id = -1 WHERE version_id = 0"},
+		"conditional trigger": {noPolicy, `CREATE OR REPLACE TRIGGER supervisor_termination_immutable BEFORE UPDATE OR DELETE ON supervisor_terminations
+			FOR EACH ROW WHEN (false) EXECUTE FUNCTION reject_supervisor_termination_mutation()`},
+		"column list trigger": {noPolicy, `CREATE OR REPLACE TRIGGER supervisor_termination_immutable BEFORE UPDATE OF atespace OR DELETE ON supervisor_terminations
+			FOR EACH ROW EXECUTE FUNCTION reject_supervisor_termination_mutation()`},
+		"wrong key":       {noPolicy, "ALTER TABLE supervisor_terminations DROP CONSTRAINT supervisor_terminations_pkey, ADD PRIMARY KEY (atespace, actor_name)"},
+		"no key":          {noPolicy, "ALTER TABLE supervisor_terminations DROP CONSTRAINT supervisor_terminations_pkey"},
+		"nullable column": {noPolicy, "ALTER TABLE supervisor_terminations ALTER COLUMN proto DROP NOT NULL"},
+		"extra column":    {noPolicy, "ALTER TABLE supervisor_terminations ADD COLUMN extra text"},
+		"column type":     {noPolicy, "ALTER TABLE supervisor_terminations ALTER COLUMN atespace TYPE varchar"},
 		"key on another table": {noPolicy, `CREATE TABLE other (LIKE supervisor_terminations INCLUDING ALL);
 			ALTER TABLE supervisor_terminations DROP CONSTRAINT supervisor_terminations_pkey`},
 		"trigger on another table": {noPolicy, `CREATE TABLE other (id integer);

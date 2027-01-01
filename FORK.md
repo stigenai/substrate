@@ -517,6 +517,7 @@ the fork's row 5 from `schema_migrations`.
 `ateapi` does not run it yet. The rebase onto v1.2 must do these steps:
 
 1. Replace `migrations/000005_supervisor_termination.sql` with upstream's 000005.
+   Move the fork file to `testdata`, because the upgrade test reads it.
 2. At startup, run `fork_migrations` after the unversioned schema check and
    before the upstream migrations, under the same lock.
 3. Gate readiness on both ledgers.

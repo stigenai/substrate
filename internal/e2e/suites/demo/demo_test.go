@@ -39,6 +39,7 @@ import (
 const demoAtespace = "demo"
 
 func TestActorLifecycle(t *testing.T) {
+	t.Error("forced failure")
 	t.Parallel()
 	// Create namespace
 	nsObj := e2e.CreateNamespace(t)

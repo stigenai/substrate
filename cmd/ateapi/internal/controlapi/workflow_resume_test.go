@@ -1289,6 +1289,33 @@ type capturingAtelet struct {
 	terminate      *ateletpb.TerminateRequest
 	terminateCalls int
 	stop           *ateapi.SupervisorTerminationAck
+	// stops holds the StopWorkload requests. stopErr, when set, fails each
+	// one. onStop runs when the fake receives the call.
+	stops   []*ateletpb.StopWorkloadRequest
+	stopErr error
+	onStop  func(context.Context)
+}
+
+func (f *capturingAtelet) StopWorkload(ctx context.Context, req *ateletpb.StopWorkloadRequest) (*ateletpb.StopWorkloadResponse, error) {
+	f.mu.Lock()
+	f.stops = append(f.stops, proto.CloneOf(req))
+	onStop, err := f.onStop, f.stopErr
+	f.mu.Unlock()
+	if onStop != nil {
+		onStop(ctx)
+		<-ctx.Done()
+		return nil, ctx.Err()
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &ateletpb.StopWorkloadResponse{}, nil
+}
+
+func (f *capturingAtelet) stopRequests() []*ateletpb.StopWorkloadRequest {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return slices.Clone(f.stops)
 }
 
 func (f *capturingAtelet) Restore(ctx context.Context, req *ateletpb.RestoreRequest) (*ateletpb.RestoreResponse, error) {
@@ -3306,7 +3333,7 @@ func TestValidateAssignedWorker_RuntimeFallback(t *testing.T) {
 			ActorUid: resumingActor.GetMetadata().GetUid(),
 		})
 
-		w := &ActorWorkflow{gates: testGates, store: st, scheduler: scheduling.New(nil)}
+		w := &ActorWorkflow{gates: testGates, store: st, scheduler: scheduling.New(nil), dialer: newNodeAteletDialer(t, &capturingAtelet{})}
 		_, err := w.validateAssignedWorker(ctx, resources.ActorRef{Atespace: "team-a", Name: "id1"}, resumingActor, &ateapi.ActorTemplate{})
 		if got := apierror.Code(err); got != codes.Aborted {
 			t.Fatalf("validateAssignedWorker() = %v, want Aborted", err)

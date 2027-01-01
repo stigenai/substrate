@@ -29,6 +29,7 @@ import (
 	"go.ate.dev/substrate/internal/objectstore/objectstoretest"
 	"go.ate.dev/substrate/internal/objectstoreplugin/objectstoreplugintest"
 	"go.ate.dev/substrate/internal/resources"
+	"go.ate.dev/substrate/internal/supervisorbootstrap/supervisorbootstraptest"
 	"go.ate.dev/substrate/internal/volume"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
@@ -182,6 +183,39 @@ func TestEnsureAteletTerminated_NodeGone(t *testing.T) {
 			}
 			if tc.lookupErr != nil && !strings.Contains(err.Error(), tc.lookupErr.Error()) {
 				t.Fatalf("ensureAteletTerminated = %v, want the node lookup error in it", err)
+			}
+		})
+	}
+}
+
+// A workload spec that cannot be built stops the terminate, and atelet gets no
+// call.
+func TestEnsureAteletTerminated_SpecError(t *testing.T) {
+	actorRef := resources.ActorRef{Atespace: "team-a", Name: "id1"}
+	for _, tc := range []struct {
+		name     string
+		template *ateapi.ActorTemplate
+		volumes  []*ateapi.ActorExternalVolume
+	}{
+		{
+			name:    "external volume read fails",
+			volumes: []*ateapi.ActorExternalVolume{{Name: "data", ExternalVolume: &ateapi.ObjectRef{Atespace: "team-a", Name: "vol-1"}}},
+		},
+		{name: "protected activation missing", template: supervisorbootstraptest.Template()},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			w, atelet := newWireCaptureWorkflow(t, failingVolumeReadStore{newTestPersistence(t)})
+			actor := &ateapi.Actor{
+				Metadata: &ateapi.ResourceMetadata{Atespace: actorRef.Atespace, Name: actorRef.Name},
+				Status:   &ateapi.ActorStatus{AssignedNode: "node-1", ExternalVolumes: tc.volumes},
+			}
+			if err := w.ensureAteletTerminated(t.Context(), actorRef, actor, tc.template, "revert"); err == nil {
+				t.Error("ensureAteletTerminated succeeded, want the spec error")
+			}
+			atelet.mu.Lock()
+			defer atelet.mu.Unlock()
+			if atelet.terminateCalls != 0 {
+				t.Errorf("atelet received %d Terminate calls, want 0", atelet.terminateCalls)
 			}
 		})
 	}

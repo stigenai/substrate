@@ -62,7 +62,7 @@ BEGIN
         ]
         AND EXISTS (
             SELECT 1 FROM pg_constraint
-            WHERE conrelid = receipts AND contype = 'p'
+            WHERE conrelid = receipts
               AND pg_get_constraintdef(oid) = 'PRIMARY KEY (atespace, actor_name, actor_uid, activation_id)'
         )
         AND EXISTS (
@@ -108,7 +108,7 @@ BEGIN
         CREATE TRIGGER supervisor_termination_immutable
         BEFORE UPDATE OR DELETE ON supervisor_terminations
         FOR EACH ROW EXECUTE FUNCTION reject_supervisor_termination_mutation();
-    ELSIF top = 5 AND policy_objects = 0 THEN
+    ELSIF policy_objects = 0 THEN
         DELETE FROM schema_migrations WHERE version_id = 5;
     END IF;
 END;

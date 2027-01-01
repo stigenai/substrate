@@ -402,6 +402,13 @@ func testForkMigrationRejected(t *testing.T) {
 		"nullable column":    {noPolicy, "ALTER TABLE supervisor_terminations ALTER COLUMN proto DROP NOT NULL"},
 		"extra column":       {noPolicy, "ALTER TABLE supervisor_terminations ADD COLUMN extra text"},
 		"column type":        {noPolicy, "ALTER TABLE supervisor_terminations ALTER COLUMN atespace TYPE varchar"},
+		"key on another table": {noPolicy, `CREATE TABLE other (LIKE supervisor_terminations INCLUDING ALL);
+			ALTER TABLE supervisor_terminations DROP CONSTRAINT supervisor_terminations_pkey`},
+		"trigger on another table": {noPolicy, `CREATE TABLE other (id integer);
+			DROP TRIGGER supervisor_termination_immutable ON supervisor_terminations;
+			CREATE TRIGGER supervisor_termination_immutable BEFORE UPDATE OR DELETE ON other
+			FOR EACH ROW EXECUTE FUNCTION reject_supervisor_termination_mutation()`},
+		"renamed trigger": {noPolicy, "ALTER TRIGGER supervisor_termination_immutable ON supervisor_terminations RENAME TO other"},
 		"no trigger":         {noPolicy, "DROP TRIGGER supervisor_termination_immutable ON supervisor_terminations"},
 		"disabled trigger":   {noPolicy, "ALTER TABLE supervisor_terminations DISABLE TRIGGER supervisor_termination_immutable"},
 		"update-only trigger": {noPolicy, `CREATE OR REPLACE TRIGGER supervisor_termination_immutable BEFORE UPDATE ON supervisor_terminations

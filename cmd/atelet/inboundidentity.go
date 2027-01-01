@@ -28,6 +28,7 @@ import (
 	"go.ate.dev/substrate/internal/inboundidentity"
 	"go.ate.dev/substrate/internal/proto/ateletpb"
 	"go.ate.dev/substrate/internal/resources"
+	"go.ate.dev/substrate/internal/serverboot"
 	"golang.org/x/sync/errgroup"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
@@ -161,6 +162,13 @@ func (r *systemInfoVolumeRefresher) refreshInboundTarget(ctx context.Context, ta
 	}
 	if err != nil {
 		slog.WarnContext(ctx, "Failed to refresh inbound identity", append(attrs, slog.Any("err", err))...)
+	}
+}
+
+// mustLoadInbound runs loadInbound at startup and stops atelet if it fails.
+func (r *systemInfoVolumeRefresher) mustLoadInbound(ctx context.Context, actorsDir string) {
+	if err := r.loadInbound(ctx, actorsDir); err != nil {
+		serverboot.Fatal(ctx, "Failed to load inbound identity documents", err)
 	}
 }
 

@@ -17,9 +17,11 @@ package main
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync/atomic"
@@ -468,5 +470,25 @@ func TestInboundIdentityReloadActorsDir(t *testing.T) {
 	}
 	if err := r.loadInbound(t.Context(), notDir); err == nil {
 		t.Error("loadInbound of an unreadable directory succeeded")
+	}
+}
+
+// serverboot.Fatal exits the process, so the test runs itself as a child.
+func TestMustLoadInboundStopsAtelet(t *testing.T) {
+	const env = "ATELET_TEST_ACTORS_DIR"
+	if dir := os.Getenv(env); dir != "" {
+		newSystemInfoVolumeRefresher(nil, nil).mustLoadInbound(t.Context(), dir)
+		return
+	}
+	notDir := filepath.Join(t.TempDir(), "file")
+	if err := os.WriteFile(notDir, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command(os.Args[0], "-test.run=^TestMustLoadInboundStopsAtelet$")
+	cmd.Env = append(os.Environ(), env+"="+notDir)
+	out, err := cmd.CombinedOutput()
+	var exit *exec.ExitError
+	if !errors.As(err, &exit) || exit.ExitCode() != 1 || !strings.Contains(string(out), "Failed to load inbound identity documents") {
+		t.Errorf("child = %v, want exit status 1 and the load failure in the log:\n%s", err, out)
 	}
 }

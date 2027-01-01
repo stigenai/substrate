@@ -468,9 +468,7 @@ func main() {
 	)
 	store.s = wmService
 	snapshots.Start()
-	if err := systemInfoVolumes.loadInbound(ctx, nodepath.ActorsDir); err != nil {
-		serverboot.Fatal(ctx, "Failed to load inbound identity documents", err)
-	}
+	systemInfoVolumes.mustLoadInbound(ctx, nodepath.ActorsDir)
 	go systemInfoVolumes.run(ctx)
 
 	herderCaller, err := spiffeid.FromString(*herderAllowedSPIFFEID)

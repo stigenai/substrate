@@ -501,6 +501,13 @@ new files have no entry: `aws`, `static-worker` and `layerfs-e2e`.
   but no upstream release has them yet.
 - **Remove when:** the stack moves to an upstream tag with a66c590e79.
 
+### ci-e2e-pod-logs
+
+- **Status:** `candidate`
+- **Upstream files:** `.github/workflows/pr-workflow.yaml`.
+- **Reason:** The job log keeps 300 lines for each container and can lose the lines at the failure time.
+- **Remove when:** upstream merges the change.
+
 ## Proto fields and migrations
 
 Upstream v1.1.0 took numbers that the fork used on v1.0.1. The fork now uses:

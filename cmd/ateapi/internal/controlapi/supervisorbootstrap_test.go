@@ -252,7 +252,9 @@ func TestSupervisorSuspendFidelity(t *testing.T) {
 		want        ateapi.SnapshotFidelity
 		wantRestore ateapi.SnapshotFidelity
 		// failWrite makes each actor update of the suspend fail.
-		failWrite       bool
+		failWrite bool
+		// failEarlyWrite makes each actor update before the Checkpoint fail.
+		failEarlyWrite  bool
 		invalidTemplate bool
 	}{
 		"ordinary workload, sync":  {mode: suspendSync, want: volumes},
@@ -273,6 +275,10 @@ func TestSupervisorSuspendFidelity(t *testing.T) {
 		// A release without the rule recorded ROOTFS, then refused the Checkpoint.
 		"retry of a suspend recorded as rootfs": {mode: suspendSync, want: volumes, seed: seedCurrentRetry},
 		"retry whose write fails":               {mode: suspendSync, failWrite: true, seed: seedCurrentRetry},
+		"retry of a suspend recorded as volumes": {mode: suspendSync, want: volumes, failEarlyWrite: true, seed: func(t *testing.T, a *ateapi.Actor, tmpl *ateapi.ActorTemplate) {
+			seedCurrentRetry(t, a, tmpl)
+			a.Status.Snapshots[0].Fidelity = volumes
+		}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			ctx := context.Background()
@@ -305,6 +311,9 @@ func TestSupervisorSuspendFidelity(t *testing.T) {
 				return
 			}
 
+			if tc.failEarlyWrite {
+				w.store = earlyWriteConflictStore{Interface: persistence, atelet: atelet}
+			}
 			if _, err := w.SuspendActor(ctx, ref, store.Precondition{}, tc.mode); err != nil {
 				t.Fatalf("SuspendActor: %v", err)
 			}
@@ -337,6 +346,20 @@ func TestSupervisorSuspendFidelity(t *testing.T) {
 			}
 		})
 	}
+}
+
+// earlyWriteConflictStore fails each actor update that comes before the
+// Checkpoint.
+type earlyWriteConflictStore struct {
+	store.Interface
+	atelet *capturingAtelet
+}
+
+func (s earlyWriteConflictStore) UpdateActor(ctx context.Context, ref resources.ActorRef, precondition store.Precondition, mutate func(*ateapi.Actor) error) (*ateapi.Actor, error) {
+	if s.atelet.checkpointRequest() == nil {
+		return nil, store.ErrVersionConflict
+	}
+	return s.Interface.UpdateActor(ctx, ref, precondition, mutate)
 }
 
 // A person can delete a template and make it again with a supervisor bootstrap

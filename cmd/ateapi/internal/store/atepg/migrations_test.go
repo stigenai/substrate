@@ -18,6 +18,7 @@ import (
 	"context"
 	"errors"
 	"io/fs"
+	"os"
 	"path/filepath"
 	"regexp"
 	"strconv"
@@ -82,14 +83,22 @@ func TestOpenFGAMigrationVersionGuard(t *testing.T) {
 }
 
 func TestMigrationPolicy(t *testing.T) {
-	err := fs.WalkDir(migrationFiles, "migrations", func(path string, entry fs.DirEntry, err error) error {
+	checkMigrationPolicy(t, migrationFiles)
+	checkMigrationPolicy(t, os.DirFS("fork_migrations"))
+}
+
+func checkMigrationPolicy(t *testing.T, files fs.FS) {
+	t.Helper()
+	checked := 0
+	err := fs.WalkDir(files, ".", func(path string, entry fs.DirEntry, err error) error {
 		if err != nil || entry.IsDir() {
 			return err
 		}
 		if !strings.HasSuffix(path, ".sql") {
 			return nil
 		}
-		data, err := fs.ReadFile(migrationFiles, path)
+		checked++
+		data, err := fs.ReadFile(files, path)
 		if err != nil {
 			return err
 		}
@@ -117,6 +126,9 @@ func TestMigrationPolicy(t *testing.T) {
 	})
 	if err != nil {
 		t.Fatalf("check PostgreSQL migrations: %v", err)
+	}
+	if checked == 0 {
+		t.Fatal("no PostgreSQL migrations found")
 	}
 }
 

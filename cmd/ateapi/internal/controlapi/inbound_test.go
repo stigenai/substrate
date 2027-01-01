@@ -192,7 +192,7 @@ func TestMintActorInboundJwtRefused(t *testing.T) {
 		{name: "template not found", want: codes.FailedPrecondition, mutate: func(c *inboundMintCase) { c.store.template, c.store.templateErr = nil, store.ErrNotFound }},
 		{name: "template read fault", want: codes.Unavailable, mutate: func(c *inboundMintCase) { c.store.template, c.store.templateErr = nil, errors.New("synthetic") }},
 		{name: "template without source", want: codes.FailedPrecondition, mutate: func(c *inboundMintCase) { c.store.template.Volumes = nil }},
-		{name: "template with invalid source", want: codes.FailedPrecondition, mutate: func(c *inboundMintCase) {
+		{name: "template with invalid source", want: codes.FailedPrecondition, message: "ActorTemplate has invalid inbound identity", mutate: func(c *inboundMintCase) {
 			c.store.template.Volumes[0].SystemInfo.DataSources[0].InboundIdentity.Profile = "unknown"
 		}},
 		{name: "caller not in list", want: codes.PermissionDenied, mutate: func(c *inboundMintCase) { c.caller.ID = inboundCaller + "-2" }},
@@ -373,6 +373,51 @@ func TestInboundTemplateRefusedBeforeClaim(t *testing.T) {
 	}
 	if stored, err := w.store.GetActor(ctx, ref); err != nil || stored.GetStatus().GetWorkerAssignment() != nil {
 		t.Fatalf("actor = %v, err %v, want no assignment", stored, err)
+	}
+}
+
+type inboundResumeStore struct {
+	store.Interface
+	actor    *ateapi.Actor
+	template *ateapi.ActorTemplate
+}
+
+func (s *inboundResumeStore) GetActor(context.Context, resources.ActorRef) (*ateapi.Actor, error) {
+	return s.actor, nil
+}
+
+func (s *inboundResumeStore) GetActorTemplate(context.Context, resources.ActorTemplateRef) (*ateapi.ActorTemplate, error) {
+	return s.template, nil
+}
+
+func TestInboundMemorySnapshotRefusedAtResume(t *testing.T) {
+	template := inboundTemplate()
+	w := &ActorWorkflow{store: &inboundResumeStore{template: template, actor: &ateapi.Actor{Status: &ateapi.ActorStatus{
+		State:     ateapi.ActorState_ACTOR_STATE_SUSPENDED,
+		Snapshots: []*ateapi.Snapshot{{Fidelity: ateapi.SnapshotFidelity_SNAPSHOT_FIDELITY_MEMORY, ActorTemplateUid: inboundTemplateUID, Locality: "node-1"}},
+	}}}}
+	ref := resources.ActorRef{Atespace: "team-a", Name: "specialist"}
+	if _, _, err := w.loadActorForResume(context.Background(), ref, store.Precondition{}); apierror.Code(err) != codes.FailedPrecondition {
+		t.Fatalf("loadActorForResume() = %v, want FailedPrecondition", err)
+	}
+}
+
+// A template with an invalid source must stop a resume that already holds a
+// worker, before atelet gets a request.
+func TestInboundInvalidTemplateStopsRestore(t *testing.T) {
+	ctx := context.Background()
+	w, atelet, ref, actor := newInboundWorkflow(t, "specialist")
+	template := inboundTemplate()
+	assigned, _, err := w.assignWorkerAttempt(ctx, ref, actor, template, store.Precondition{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	template.Volumes[0].SystemInfo.DataSources[0].InboundIdentity.Profile = "unknown"
+	if _, _, _, err := w.ensureAteletRestored(ctx, ref, assigned, template, nil, nil); apierror.Code(err) != codes.FailedPrecondition {
+		t.Fatalf("ensureAteletRestored() = %v, want FailedPrecondition", err)
+	}
+	if restore, run := atelet.requests(); restore != nil || run != nil {
+		t.Fatalf("atelet requests = (%v, %v), want none", restore, run)
 	}
 }
 

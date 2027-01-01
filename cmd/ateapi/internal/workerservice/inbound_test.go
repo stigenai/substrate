@@ -138,52 +138,64 @@ func TestGetActorInboundIdentity(t *testing.T) {
 	}
 }
 
+// unreadablePool cannot list its verification keys.
+type unreadablePool struct{ localjwtauthority.Pool }
+
+func (unreadablePool) VerificationKeys() ([]*localjwtauthority.VerificationKey, error) {
+	return nil, errors.New("synthetic")
+}
+
 func TestGetActorInboundIdentityRefused(t *testing.T) {
 	const otherID = "44444444-4444-4444-8444-444444444444"
 	for _, tt := range []struct {
 		name   string
 		mutate func(*testing.T, *inboundDocumentCase)
 		want   codes.Code
+		// message tells apart two refusals with the same code.
+		message string
 	}{
 		{"not atelet", func(t *testing.T, c *inboundDocumentCase) {
 			c.ctx = ateletauthtest.ContextWith(ateletauthtest.CertIn(t, "other-namespace", "node-1"))
-		}, codes.PermissionDenied},
-		{"no activation ID in request", func(_ *testing.T, c *inboundDocumentCase) { c.req.ActivationId = "" }, codes.InvalidArgument},
-		{"actor not found", func(_ *testing.T, c *inboundDocumentCase) { c.store.actor, c.store.actorErr = nil, store.ErrNotFound }, codes.NotFound},
+		}, codes.PermissionDenied, ""},
+		{"no activation ID in request", func(_ *testing.T, c *inboundDocumentCase) { c.req.ActivationId = "" }, codes.InvalidArgument, ""},
+		{"actor not found", func(_ *testing.T, c *inboundDocumentCase) { c.store.actor, c.store.actorErr = nil, store.ErrNotFound }, codes.NotFound, ""},
 		{"actor read fault", func(_ *testing.T, c *inboundDocumentCase) {
 			c.store.actor, c.store.actorErr = nil, errors.New("synthetic")
-		}, codes.Unavailable},
+		}, codes.Unavailable, ""},
 		{"other node", func(t *testing.T, c *inboundDocumentCase) {
 			c.ctx = ateletauthtest.ContextWith(ateletauthtest.CertOn(t, "node-2"))
-		}, codes.NotFound},
-		{"actor recreated", func(_ *testing.T, c *inboundDocumentCase) { c.req.ActorUid = otherID }, codes.Aborted},
+		}, codes.NotFound, ""},
+		{"actor recreated", func(_ *testing.T, c *inboundDocumentCase) { c.req.ActorUid = otherID }, codes.Aborted, ""},
 		{"suspended on this node", func(_ *testing.T, c *inboundDocumentCase) {
 			c.store.actor.Status.State = ateapi.ActorState_ACTOR_STATE_SUSPENDED
 			c.store.actor.Status.AssignedNode = "node-1"
-		}, codes.FailedPrecondition},
+		}, codes.FailedPrecondition, ""},
 		{"suspended with no node", func(_ *testing.T, c *inboundDocumentCase) {
 			c.store.actor.Status.State = ateapi.ActorState_ACTOR_STATE_SUSPENDED
-		}, codes.NotFound},
-		{"other activation", func(_ *testing.T, c *inboundDocumentCase) { c.req.ActivationId = otherID }, codes.FailedPrecondition},
+		}, codes.NotFound, ""},
+		{"other activation", func(_ *testing.T, c *inboundDocumentCase) { c.req.ActivationId = otherID }, codes.FailedPrecondition, ""},
 		{"template not found", func(_ *testing.T, c *inboundDocumentCase) {
 			c.store.template, c.store.templateErr = nil, store.ErrNotFound
-		}, codes.FailedPrecondition},
+		}, codes.FailedPrecondition, ""},
 		{"template read fault", func(_ *testing.T, c *inboundDocumentCase) {
 			c.store.template, c.store.templateErr = nil, errors.New("synthetic")
-		}, codes.Unavailable},
+		}, codes.Unavailable, ""},
 		{"golden actor", func(_ *testing.T, c *inboundDocumentCase) {
 			// The template reconciler names the golden actor after the template UID.
 			c.store.actor.Metadata.Name, c.req.Actor.Name = inboundTemplateUID, inboundTemplateUID
-		}, codes.FailedPrecondition},
-		{"template recreated", func(_ *testing.T, c *inboundDocumentCase) { c.store.template.Metadata.Uid = otherID }, codes.FailedPrecondition},
-		{"template without source", func(_ *testing.T, c *inboundDocumentCase) { c.store.template.Volumes = nil }, codes.FailedPrecondition},
+		}, codes.FailedPrecondition, ""},
+		{"template recreated", func(_ *testing.T, c *inboundDocumentCase) { c.store.template.Metadata.Uid = otherID }, codes.FailedPrecondition, ""},
+		{"template without source", func(_ *testing.T, c *inboundDocumentCase) { c.store.template.Volumes = nil }, codes.FailedPrecondition, ""},
 		{"template with invalid source", func(_ *testing.T, c *inboundDocumentCase) {
 			c.store.template.Volumes[0].SystemInfo.DataSources[0].InboundIdentity.Profile = "unknown"
-		}, codes.FailedPrecondition},
-		{"key pool fault", func(_ *testing.T, c *inboundDocumentCase) { c.pool = &localjwtauthority.ConcretePool{} }, codes.Unavailable},
+		}, codes.FailedPrecondition, "ActorTemplate has invalid inbound identity"},
+		{"key pool fault", func(_ *testing.T, c *inboundDocumentCase) { c.pool = &localjwtauthority.ConcretePool{} }, codes.Unavailable, ""},
+		{"key list fault", func(_ *testing.T, c *inboundDocumentCase) {
+			c.pool = unreadablePool{c.pool}
+		}, codes.Unavailable, "while reading verification keys"},
 		{"document exceeds limit", func(_ *testing.T, c *inboundDocumentCase) {
 			c.pool.(*localjwtauthority.ConcretePool).Authorities[0].ID = strings.Repeat("k", inboundidentity.MaxDocumentSize)
-		}, codes.Unavailable},
+		}, codes.Unavailable, ""},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			c := newInboundDocumentCase(t)
@@ -191,6 +203,9 @@ func TestGetActorInboundIdentityRefused(t *testing.T) {
 			resp, err := c.get(t)
 			if resp != nil || apierror.Code(err) != tt.want {
 				t.Fatalf("GetActorInboundIdentity() returned a response %t, err %v, want only %v", resp != nil, err, tt.want)
+			}
+			if !strings.Contains(err.Error(), tt.message) {
+				t.Errorf("err = %v, want message %q", err, tt.message)
 			}
 		})
 	}

@@ -161,6 +161,27 @@ func TestInboundIdentitySnapshotFidelity(t *testing.T) {
 	}
 }
 
+// Checkpoint and Restore must apply the fidelity rule to the request.
+func TestInboundIdentityMemorySnapshotRefused(t *testing.T) {
+	checkpoint := validCheckpointRequest()
+	checkpoint.Spec.Containers[0].Image = "example.com/app@sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+	checkpoint.Spec.Volumes = []*ateletpb.Volume{{Name: "inbound", SystemInfo: inboundVolume("", "activation-1").Spec}}
+	restore := &ateletpb.RestoreRequest{
+		Atespace: checkpoint.Atespace, ActorName: checkpoint.ActorName, ActorUid: checkpoint.ActorUid,
+		ActorTemplateAtespace: checkpoint.ActorTemplateAtespace, ActorTemplateName: checkpoint.ActorTemplateName,
+		WorkerPodUid: checkpoint.WorkerPodUid, Spec: checkpoint.Spec, Snapshot: checkpoint.Snapshot,
+		SandboxRuntime: runtimeFor(t, &sandboxAssetsRecord{SandboxClass: "gvisor"}),
+	}
+	s := &Atelet{}
+	_, checkpointErr := s.Checkpoint(t.Context(), checkpoint)
+	_, restoreErr := s.Restore(t.Context(), restore)
+	for rpc, err := range map[string]error{"Checkpoint": checkpointErr, "Restore": restoreErr} {
+		if err == nil || !strings.Contains(err.Error(), "exclude guest memory") {
+			t.Errorf("%s() = %v, want the memory snapshot refusal", rpc, err)
+		}
+	}
+}
+
 func TestInboundIdentityRefresh(t *testing.T) {
 	for _, tt := range []struct {
 		name string
@@ -189,6 +210,9 @@ func TestInboundIdentityRefresh(t *testing.T) {
 			slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
 			r.refreshInbound(t.Context())
 			requireInboundFile(t, v, tt.want)
+			if tt.want == "old" && !strings.Contains(logs.String(), "Failed to refresh inbound identity") {
+				t.Error("refresh kept the old document with no warning")
+			}
 			if tt.want == "" {
 				if !strings.Contains(logs.String(), "Removed inbound identity") {
 					t.Error("refresh did not warn after document removal")

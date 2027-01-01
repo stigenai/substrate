@@ -714,6 +714,7 @@ func TestVerifySubstrateClaims(t *testing.T) {
 				return c.Kind == actoridjwt.KindWorkerForActor && c.Substrate != nil && c.Substrate.Atespace == "a"
 			}},
 		{"not an object", withClaim("actor.ate.dev", "junk"), "actor.ate.dev", nil},
+		{"inbound caller not an object", withClaim("inbound-caller.ate.dev", "junk"), "inbound-caller.ate.dev", nil},
 		{"null", withClaim("actor.ate.dev", nil), "", func(c *Claims) bool { return c.Kind == actoridjwt.KindUnspecified && c.Substrate == nil }},
 		{"both", func() map[string]any {
 			c := withClaim("actor.ate.dev", map[string]string{"atespace": "a"})
@@ -746,6 +747,12 @@ func TestVerifySubstrateClaims(t *testing.T) {
 				t.Errorf("claims = %+v", got.SubstrateClaims)
 			}
 		})
+	}
+}
+
+func TestParseJWKSNotJSON(t *testing.T) {
+	if keys, err := ParseJWKS(context.Background(), []byte("{")); err == nil {
+		t.Fatalf("ParseJWKS = %v, want an error", keys)
 	}
 }
 

@@ -161,6 +161,8 @@ func TestValidateProtectedRestore(t *testing.T) {
 			}}},
 		}}},
 	}
+	invalidInbound := proto.Clone(inbound).(*ateapi.ActorTemplate)
+	invalidInbound.Volumes[0].SystemInfo.DataSources[0].InboundIdentity.Profile = "unknown"
 	snapshot := func(fidelity ateapi.SnapshotFidelity, templateUID string) *ateapi.Snapshot {
 		return &ateapi.Snapshot{Uuid: "snap-1", Generation: 1, Owner: ateapi.SnapshotOwner_SNAPSHOT_OWNER_ACTOR, Fidelity: fidelity, ActorTemplateUid: templateUID, Locality: "node-1"}
 	}
@@ -176,6 +178,7 @@ func TestValidateProtectedRestore(t *testing.T) {
 		"memory under replaced template": {snaps: []*ateapi.Snapshot{snapshot(ateapi.SnapshotFidelity_SNAPSHOT_FIDELITY_MEMORY, "00000000-0000-4000-8000-000000000000")}, tmpl: template},
 		"ordinary template":              {snaps: []*ateapi.Snapshot{snapshot(ateapi.SnapshotFidelity_SNAPSHOT_FIDELITY_MEMORY, "")}, tmpl: &ateapi.ActorTemplate{}},
 		"inbound memory":                 {snaps: []*ateapi.Snapshot{snapshot(ateapi.SnapshotFidelity_SNAPSHOT_FIDELITY_MEMORY, inbound.Metadata.Uid)}, tmpl: inbound, wantErr: true},
+		"invalid inbound template":       {tmpl: invalidInbound, wantErr: true},
 		"inbound rootfs":                 {snaps: []*ateapi.Snapshot{snapshot(ateapi.SnapshotFidelity_SNAPSHOT_FIDELITY_ROOTFS, inbound.Metadata.Uid)}, tmpl: inbound},
 		"inbound volumes":                {snaps: []*ateapi.Snapshot{snapshot(ateapi.SnapshotFidelity_SNAPSHOT_FIDELITY_VOLUMES, inbound.Metadata.Uid)}, tmpl: inbound},
 	} {

@@ -117,6 +117,30 @@ func TestVerify(t *testing.T) {
 	}
 }
 
+func TestVerifyBadDocument(t *testing.T) {
+	const valid = `{"schema_version":"substrate.inbound-identity/v1","profile":"inbound-identity-v1","issuer":"https://example.test","audience":"urn:ate:actor-inbound:a/b","atespace":"a","actor_name":"b","actor_uid":"uid","activation_id":"activation","allowed_callers":["spiffe://example.test/frontend"],"valid_until":1760401800,"jwks":{"keys":1}}`
+	for _, row := range []struct {
+		name, raw, want string
+	}{
+		{"absent", "", "cannot open inbound identity document"},
+		{"not a document", "{}", "unsupported inbound identity schema or profile"},
+		{"bad key set", valid, "invalid inbound identity key set"},
+	} {
+		t.Run(row.name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "inbound.json")
+			if row.raw != "" {
+				if err := os.WriteFile(path, []byte(row.raw), 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			got, err := Verify(t.Context(), path, "token", time.Unix(1760401000, 0))
+			if got != nil || err == nil || err.Error() != row.want {
+				t.Fatalf("Verify = %+v, %v, want error %q", got, err, row.want)
+			}
+		})
+	}
+}
+
 func TestVerifyTokenKind(t *testing.T) {
 	now := time.Unix(1760401800, 0)
 	key, err := localjwtauthority.GenerateAuthority("RS256", "test")

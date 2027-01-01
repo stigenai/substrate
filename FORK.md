@@ -126,6 +126,16 @@ lists each topic that edits upstream files. The status of each topic is
 `hack/fork/fork.sh series` shows the commits of each topic. Topics that have only
 new files have no entry: `aws`, `static-worker` and `layerfs-e2e`.
 
+### e2e-slow-cluster
+
+- **Status:** `candidate`
+- **Upstream files:** `internal/e2e/atenet_dataplane.go`,
+  `internal/e2e/atenet_dataplane_test.go`, `internal/e2e/suites/parking/parking_test.go`
+  and `internal/e2e/suites/demo/crashed_request_test.go`.
+- **Reason:** Slow CI clusters can delay actor requests. Retry specific test
+  requests within the existing limits.
+- **Remove when:** an upstream release includes the test fixes.
+
 ### ate-setup-version-tests
 
 - **Status:** `candidate`
@@ -491,6 +501,13 @@ new files have no entry: `aws`, `static-worker` and `layerfs-e2e`.
   `main` has the settings (agent-substrate/substrate#4584, commit a66c590e79),
   but no upstream release has them yet.
 - **Remove when:** the stack moves to an upstream tag with a66c590e79.
+
+### ci-e2e-pod-logs
+
+- **Status:** `candidate`
+- **Upstream files:** `.github/workflows/pr-workflow.yaml`.
+- **Reason:** The job log keeps 300 lines for each container and can lose the lines at the failure time.
+- **Remove when:** upstream merges the change.
 
 ## Proto fields and migrations
 

@@ -32,7 +32,7 @@ const AtenetDataplaneEnv = "E2E_ATENET_DATAPLANE"
 // selected implementation.
 type AtenetDataplane interface {
 	NewParkingObserver(context.Context) (ParkingObserver, error)
-	IsRetryableParkingBudgetExhaustion(status int, body string) bool
+	IsRetryableParkingResponse(status int, body string) bool
 	ParkingBudgetStatus() int
 	IsEgressPolicyDenied(status int, body string) bool
 	PlatformMetricPrefixes([]string) []string
@@ -74,8 +74,10 @@ func (envoyAtenetDataplane) NewParkingObserver(ctx context.Context) (ParkingObse
 	return NewStatuszClient(ctx)
 }
 
-func (envoyAtenetDataplane) IsRetryableParkingBudgetExhaustion(status int, body string) bool {
-	return status == http.StatusServiceUnavailable && strings.Contains(body, "no worker has room for the actor")
+func (envoyAtenetDataplane) IsRetryableParkingResponse(status int, body string) bool {
+	return status == http.StatusServiceUnavailable &&
+		(strings.Contains(body, "no worker has room for the actor") ||
+			strings.Contains(body, "is still resuming, retry"))
 }
 
 func (envoyAtenetDataplane) ParkingBudgetStatus() int { return http.StatusServiceUnavailable }
@@ -149,7 +151,7 @@ func (agentGatewayAtenetDataplane) NewParkingObserver(context.Context) (ParkingO
 	return agentGatewayParkingObserver{}, nil
 }
 
-func (agentGatewayAtenetDataplane) IsRetryableParkingBudgetExhaustion(status int, body string) bool {
+func (agentGatewayAtenetDataplane) IsRetryableParkingResponse(status int, body string) bool {
 	return status == http.StatusServiceUnavailable && strings.Contains(body, "no worker has room for the actor")
 }
 

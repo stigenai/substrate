@@ -75,15 +75,9 @@ func TestRequestParking(t *testing.T) {
 		resumeActor(ctx, t, clients, actorA)
 		waitForActorState(ctx, t, clients, actorA, ateapi.ActorState_ACTOR_STATE_RUNNING)
 
-		// Request actor B: the pool is full, so the request parks. Freeing
-		// the worker is asynchronous — SuspendActor(A) returns before the
-		// suspend completes, and on the micro-VM class the snapshot upload
-		// routinely outlives the 5s park budget under CI contention. A
-		// budget-exhausted 503 while the suspend is still in flight is the
-		// router behaving correctly, so the request is retried: each attempt
-		// parks anew, and the suspend's completion lets one of them resume B.
-		// A stranded worker (#675's root cause) fails every attempt, so the
-		// regression this subtest pins still fails it.
+		// The request for B parks while the pool is full. A slow suspend
+		// or resume can outlast the router's wait. A retry can join the
+		// resume. A stranded worker still fails all attempts.
 		type result struct {
 			resp *http.Response
 			body string
@@ -116,9 +110,12 @@ func TestRequestParking(t *testing.T) {
 			if res.err != nil {
 				t.Fatalf("parked request failed transport-level: %v", res.err)
 			}
-			retryableBudgetExhaustion := dataplane.IsRetryableParkingBudgetExhaustion(res.resp.StatusCode, res.body)
-			if retryableBudgetExhaustion && attempt < 3 {
-				t.Logf("attempt %d budget-exhausted while the worker was still freeing (HTTP %d after %v); retrying", attempt, res.resp.StatusCode, elapsed)
+			if attempt < 3 && dataplane.IsRetryableParkingResponse(res.resp.StatusCode, res.body) {
+				actor, err := clients.SubstrateAPI.GetActor(ctx, &ateapi.GetActorRequest{
+					Actor: &ateapi.ObjectRef{Atespace: parkingAtespace, Name: actorB},
+				})
+				t.Logf("attempt %d returned HTTP %d after %v, retry (actor %s state=%v, GetActor error=%v)",
+					attempt, res.resp.StatusCode, elapsed, actorB, actor.GetStatus().GetState(), err)
 				continue
 			}
 			break

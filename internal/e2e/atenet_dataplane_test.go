@@ -45,7 +45,7 @@ func TestAtenetDataplaneParkingBudget(t *testing.T) {
 			if got := d.ParkingBudgetStatus(); got != http.StatusServiceUnavailable {
 				t.Errorf("parking budget status = %d, want 503", got)
 			}
-			if !d.IsRetryableParkingBudgetExhaustion(http.StatusServiceUnavailable, "no worker has room for the actor") {
+			if !d.IsRetryableParkingResponse(http.StatusServiceUnavailable, "no worker has room for the actor") {
 				t.Error("parking budget exhaustion was not recognized")
 			}
 			const stillResuming = "actor ate-e2e-parking/parked-b is still resuming, retry"
@@ -61,7 +61,7 @@ func TestAtenetDataplaneParkingBudget(t *testing.T) {
 				{http.StatusServiceUnavailable, "actor is in ACTOR_STATE_CRASHED", false},
 				{http.StatusOK, stillResuming, false},
 			} {
-				if got := d.IsRetryableParkingBudgetExhaustion(tc.status, tc.body); got != tc.want {
+				if got := d.IsRetryableParkingResponse(tc.status, tc.body); got != tc.want {
 					t.Errorf("retry HTTP %d with body %q = %t, want %t", tc.status, tc.body, got, tc.want)
 				}
 			}

@@ -439,6 +439,7 @@ const (
 	Atelet_PromoteSnapshot_FullMethodName = "/atelet.Atelet/PromoteSnapshot"
 	Atelet_DetachActor_FullMethodName     = "/atelet.Atelet/DetachActor"
 	Atelet_Terminate_FullMethodName       = "/atelet.Atelet/Terminate"
+	Atelet_StopWorkload_FullMethodName    = "/atelet.Atelet/StopWorkload"
 )
 
 // AteletClient is the client API for Atelet service.
@@ -451,7 +452,7 @@ const (
 // authenticates with its k8s pod identity mTLS certificate.
 //
 // atelet runs at most one Run, Restore, Checkpoint, PromoteSnapshot,
-// DetachActor, or Terminate of an actor at a time. A call waits for the one in
+// DetachActor, StopWorkload, or Terminate of an actor at a time. A call waits for the one in
 // progress, up to the call's deadline.
 type AteletClient interface {
 	// Run tells atelet to create a new containerized workload from scratch on a
@@ -502,6 +503,11 @@ type AteletClient interface {
 	// Terminate tells atelet to terminate/kill any running workload for an actor,
 	// unmount its volumes, and clean up actor state on the node.
 	Terminate(ctx context.Context, in *TerminateRequest, opts ...grpc.CallOption) (*TerminateResponse, error)
+	// StopWorkload stops the sandbox of an actor on a worker and keeps the
+	// actor's state on the node: its local snapshots, uploads, volumes and
+	// directories. ate-api-server calls it after it crashes an actor. Terminate
+	// removes the state later.
+	StopWorkload(ctx context.Context, in *StopWorkloadRequest, opts ...grpc.CallOption) (*StopWorkloadResponse, error)
 }
 
 type ateletClient struct {
@@ -572,6 +578,16 @@ func (c *ateletClient) Terminate(ctx context.Context, in *TerminateRequest, opts
 	return out, nil
 }
 
+func (c *ateletClient) StopWorkload(ctx context.Context, in *StopWorkloadRequest, opts ...grpc.CallOption) (*StopWorkloadResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(StopWorkloadResponse)
+	err := c.cc.Invoke(ctx, Atelet_StopWorkload_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // AteletServer is the server API for Atelet service.
 // All implementations must embed UnimplementedAteletServer
 // for forward compatibility.
@@ -582,7 +598,7 @@ func (c *ateletClient) Terminate(ctx context.Context, in *TerminateRequest, opts
 // authenticates with its k8s pod identity mTLS certificate.
 //
 // atelet runs at most one Run, Restore, Checkpoint, PromoteSnapshot,
-// DetachActor, or Terminate of an actor at a time. A call waits for the one in
+// DetachActor, StopWorkload, or Terminate of an actor at a time. A call waits for the one in
 // progress, up to the call's deadline.
 type AteletServer interface {
 	// Run tells atelet to create a new containerized workload from scratch on a
@@ -633,6 +649,11 @@ type AteletServer interface {
 	// Terminate tells atelet to terminate/kill any running workload for an actor,
 	// unmount its volumes, and clean up actor state on the node.
 	Terminate(context.Context, *TerminateRequest) (*TerminateResponse, error)
+	// StopWorkload stops the sandbox of an actor on a worker and keeps the
+	// actor's state on the node: its local snapshots, uploads, volumes and
+	// directories. ate-api-server calls it after it crashes an actor. Terminate
+	// removes the state later.
+	StopWorkload(context.Context, *StopWorkloadRequest) (*StopWorkloadResponse, error)
 	mustEmbedUnimplementedAteletServer()
 }
 
@@ -660,6 +681,9 @@ func (UnimplementedAteletServer) DetachActor(context.Context, *DetachActorReques
 }
 func (UnimplementedAteletServer) Terminate(context.Context, *TerminateRequest) (*TerminateResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method Terminate not implemented")
+}
+func (UnimplementedAteletServer) StopWorkload(context.Context, *StopWorkloadRequest) (*StopWorkloadResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method StopWorkload not implemented")
 }
 func (UnimplementedAteletServer) mustEmbedUnimplementedAteletServer() {}
 func (UnimplementedAteletServer) testEmbeddedByValue()                {}
@@ -790,6 +814,24 @@ func _Atelet_Terminate_Handler(srv interface{}, ctx context.Context, dec func(in
 	return interceptor(ctx, in, info, handler)
 }
 
+func _Atelet_StopWorkload_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(StopWorkloadRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(AteletServer).StopWorkload(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: Atelet_StopWorkload_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(AteletServer).StopWorkload(ctx, req.(*StopWorkloadRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 // Atelet_ServiceDesc is the grpc.ServiceDesc for Atelet service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -820,6 +862,10 @@ var Atelet_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "Terminate",
 			Handler:    _Atelet_Terminate_Handler,
+		},
+		{
+			MethodName: "StopWorkload",
+			Handler:    _Atelet_StopWorkload_Handler,
 		},
 	},
 	Streams:  []grpc.StreamDesc{},

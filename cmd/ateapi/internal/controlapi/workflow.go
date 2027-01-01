@@ -116,7 +116,13 @@ type ActorWorkflow struct {
 	objectStorePlugin       objectstore.ControlProviderClient
 	clusterSnapshotLocation string
 	gates                   *preview.Gates
+	// crashStopTimeout limits the stop of a crashed actor's sandbox.
+	crashStopTimeout time.Duration
 }
+
+// defaultCrashStopTimeout bounds the StopWorkload that follows a crash. The
+// operation that crashed the actor waits for it.
+const defaultCrashStopTimeout = 30 * time.Second
 
 // NewActorWorkflow creates a new ActorWorkflow. instruments may be nil.
 //
@@ -143,6 +149,7 @@ func NewActorWorkflow(
 		pluginRegistry:       pluginRegistry,
 		objectStorePlugin:    objectStorePlugin,
 		gates:                gates,
+		crashStopTimeout:     defaultCrashStopTimeout,
 	}
 }
 

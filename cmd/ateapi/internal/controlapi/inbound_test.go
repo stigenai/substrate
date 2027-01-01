@@ -15,12 +15,14 @@
 package controlapi
 
 import (
+	"bytes"
 	"context"
 	"crypto/ecdsa"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"math/big"
 	"reflect"
 	"slices"
@@ -118,6 +120,10 @@ func (c *inboundMintCase) mint(t *testing.T) (*ateapi.MintActorInboundJwtRespons
 
 func TestMintActorInboundJwt(t *testing.T) {
 	c := newInboundMintCase(t)
+	var logs bytes.Buffer
+	previous := slog.Default()
+	t.Cleanup(func() { slog.SetDefault(previous) })
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
 	before := time.Now().Truncate(time.Second)
 	resp, err := c.mint(t)
 	if err != nil {
@@ -128,6 +134,10 @@ func TestMintActorInboundJwt(t *testing.T) {
 	parts := strings.Split(resp.GetInboundJwt(), ".")
 	if len(parts) != 3 {
 		t.Fatalf("token has %d parts, want 3", len(parts))
+	}
+	// The mint is logged for audit, and the log must not hold the token.
+	if !strings.Contains(logs.String(), "Minted an inbound actor token") || strings.Contains(logs.String(), parts[2]) {
+		t.Errorf("logs = %s, want the audit line and no token", &logs)
 	}
 	sig, err := base64.RawURLEncoding.DecodeString(parts[2])
 	if err != nil || len(sig) != 64 {

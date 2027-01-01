@@ -51,7 +51,7 @@ BEGIN
     intact := (
             SELECT array_agg(attname || ' ' || format_type(atttypid, atttypmod) || ' ' || attnotnull ORDER BY attnum)
             FROM pg_attribute
-            WHERE attrelid = receipts AND attnum > 0 AND NOT attisdropped
+            WHERE attrelid = receipts AND attnum > 0
         ) = ARRAY[
             'atespace text true',
             'actor_name text true',

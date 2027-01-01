@@ -48,8 +48,22 @@ func TestAtenetDataplaneParkingBudget(t *testing.T) {
 			if !d.IsRetryableParkingBudgetExhaustion(http.StatusServiceUnavailable, "no worker has room for the actor") {
 				t.Error("parking budget exhaustion was not recognized")
 			}
-			if d.IsRetryableParkingBudgetExhaustion(http.StatusGatewayTimeout, "request timed out") {
-				t.Error("transport timeout was recognized as parking budget exhaustion")
+			const stillResuming = "actor ate-e2e-parking/parked-b is still resuming, retry"
+			for _, tc := range []struct {
+				status int
+				body   string
+				want   bool
+			}{
+				{http.StatusServiceUnavailable, stillResuming, dataplane != "agentgateway"},
+				{http.StatusGatewayTimeout, "request timed out", false},
+				{http.StatusGatewayTimeout, stillResuming, false},
+				{http.StatusServiceUnavailable, "router at capacity", false},
+				{http.StatusServiceUnavailable, "actor is in ACTOR_STATE_CRASHED", false},
+				{http.StatusOK, stillResuming, false},
+			} {
+				if got := d.IsRetryableParkingBudgetExhaustion(tc.status, tc.body); got != tc.want {
+					t.Errorf("retry HTTP %d with body %q = %t, want %t", tc.status, tc.body, got, tc.want)
+				}
 			}
 		})
 	}

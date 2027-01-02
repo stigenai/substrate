@@ -83,7 +83,7 @@ Prereqs: Go, kubectl, a running Docker. kind is created for you.
 
    ```
    kubectl get ns | grep ate-e2e
-   kubectl -n <ns> logs -l ate.dev/worker-pool -c worker
+   kubectl -n <ns> logs -l ate.dev/worker-pool -c worker --tail=-1
    ```
 
    To follow the logs while the test runs, see [Watch a run](#watch-a-run).
@@ -114,7 +114,7 @@ Start these before launching the test.
 Lifecycle:
 
 ```
-# Fixture namespaces appear and vanish; this is the run's heartbeat.
+# Fixture namespaces appear, and vanish after a pass; this is the run's heartbeat.
 kubectl get ns -w | grep ate-e2e
 
 # The single worker pod. It should be reused, never replaced.

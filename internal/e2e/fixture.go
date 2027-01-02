@@ -138,11 +138,13 @@ type SubstrateFixtureManifests struct {
 // suite gets its own copy of the fixture, so no suite's cleanup can delete it
 // out from under another running concurrently.
 //
-// Cleanup always deletes the ActorTemplates and the atespace. They need
-// explicit cleanup because, unlike the CRD templates they replaced, they do not
-// ride the k8s namespace GC. An interrupted earlier run can leak a template.
-// Because templates are immutable, the fixture deletes it before it creates the
-// new one.
+// Cleanup deletes the ActorTemplates and the atespace also when the test fails.
+// These deletes are best-effort.
+//
+// The ActorTemplates and the atespace need explicit cleanup
+// because, unlike the CRD templates they replaced, they do not ride the k8s
+// namespace GC. An interrupted earlier run can leak a template. Because
+// templates are immutable, the fixture deletes it before it creates the new one.
 //
 // Cleanup deletes the k8s pool (Namespace and WorkerPool) only if the test did
 // not fail. A failed test keeps its worker logs, and hack/cleanup-e2e.sh

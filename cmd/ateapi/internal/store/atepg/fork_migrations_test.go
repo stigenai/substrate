@@ -249,6 +249,7 @@ func checkReceiptProtections(t *testing.T, pool *pgxpool.Pool) {
 		{"INSERT INTO supervisor_terminations (atespace, actor_name, actor_uid, activation_id, proto) VALUES ('space', 'actor', 'uid', 'next', '\\x02')", "23505", "duplicate key"},
 		{"UPDATE supervisor_terminations SET proto = '\\x02'", "P0001", "supervisor termination receipts are immutable"},
 		{"DELETE FROM supervisor_terminations", "P0001", "supervisor termination receipts are immutable"},
+		{"TRUNCATE supervisor_terminations", "P0001", "supervisor termination receipts are immutable"},
 	} {
 		_, err := pool.Exec(t.Context(), tc.sql)
 		var pgErr *pgconn.PgError

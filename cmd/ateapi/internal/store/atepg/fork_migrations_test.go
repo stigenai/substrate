@@ -460,6 +460,8 @@ func testForkMigrationRejected(t *testing.T) {
 			CREATE VIEW external_volume_all_atespace_grants AS SELECT 1 AS id;
 			CREATE VIEW external_volume_atespace_grants_policy_idx AS SELECT 1 AS id`},
 		"one policy table":      {noPolicy, "CREATE TABLE external_volume_reference_policies (id integer)"},
+		"only the grants table": {noPolicy, "CREATE TABLE external_volume_atespace_grants (id integer)"},
+		"only the grants index": {noPolicy, "CREATE TABLE external_volume_atespace_grants_policy_idx (id integer)"},
 		"incomplete policy set": {5, "DROP INDEX external_volume_atespace_grants_policy_idx"},
 		"upstream 5 without policy set": {5, `DROP TABLE external_volume_atespace_grants, external_volume_all_atespace_grants,
 			external_volume_reference_policies`},

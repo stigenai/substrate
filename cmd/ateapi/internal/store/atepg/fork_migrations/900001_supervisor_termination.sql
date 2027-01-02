@@ -134,6 +134,13 @@ BEGIN
     ELSIF policy_objects = 0 THEN
         DELETE FROM schema_migrations WHERE version_id = 5;
     END IF;
+
+    -- A row trigger does not fire for TRUNCATE. The legacy objects do not have
+    -- this trigger, and a replay finds it.
+    DROP TRIGGER IF EXISTS supervisor_termination_no_truncate ON supervisor_terminations;
+    CREATE TRIGGER supervisor_termination_no_truncate
+    BEFORE TRUNCATE ON supervisor_terminations
+    FOR EACH STATEMENT EXECUTE FUNCTION reject_supervisor_termination_mutation();
 END;
 $migration$;
 -- +goose StatementEnd

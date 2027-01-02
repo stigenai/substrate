@@ -28,6 +28,7 @@ DECLARE
     absent boolean := receipts IS NULL AND reject IS NULL;
     intact boolean;
     policy_objects bigint;
+    policy_intact boolean;
     top bigint := 0;
     ledger_ok boolean := true;
 BEGIN
@@ -48,7 +49,28 @@ BEGIN
     ]) AS name
     WHERE to_regclass(target || '.' || name) IS NOT NULL;
 
-    intact := (
+    -- Upstream's migration 5 creates three permanent tables and one index.
+    policy_intact := (
+            SELECT count(*) FROM pg_class
+            WHERE oid IN (
+                to_regclass(target || '.external_volume_reference_policies'),
+                to_regclass(target || '.external_volume_atespace_grants'),
+                to_regclass(target || '.external_volume_all_atespace_grants')
+            ) AND relkind = 'r' AND relpersistence = 'p'
+        ) = 3
+        AND EXISTS (
+            SELECT 1 FROM pg_index
+            WHERE indexrelid = to_regclass(target || '.external_volume_atespace_grants_policy_idx')
+              AND indrelid = to_regclass(target || '.external_volume_atespace_grants')
+              AND indisvalid AND NOT indisunique
+              AND split_part(pg_get_indexdef(indexrelid), ' USING ', 2) = 'btree (volume_atespace, volume_name)'
+        );
+
+    intact := EXISTS (
+            SELECT 1 FROM pg_class
+            WHERE oid = receipts AND relkind = 'r' AND relpersistence = 'p'
+        )
+        AND (
             SELECT array_agg(attname || ' ' || format_type(atttypid, atttypmod) || ' ' || attnotnull ORDER BY attnum)
             FROM pg_attribute
             WHERE attrelid = receipts AND attnum > 0
@@ -83,10 +105,10 @@ BEGIN
     IF (ledger_ok AND CASE
             WHEN top < 5 THEN absent AND policy_objects = 0
             -- Row 5 is the legacy one (no policy objects) or upstream's.
-            WHEN top = 5 THEN (intact AND policy_objects IN (0, 4)) OR (absent AND policy_objects = 4)
+            WHEN top = 5 THEN (intact AND (policy_objects = 0 OR policy_intact)) OR (absent AND policy_intact)
         END) IS NOT TRUE THEN
-        RAISE EXCEPTION 'fork migration 900001: unexpected schema state (ledger top %, ledger ok %, receipts intact %, policy objects %)',
-            top, ledger_ok, intact, policy_objects;
+        RAISE EXCEPTION 'fork migration 900001: unexpected schema state (ledger top %, ledger ok %, receipts intact %, policy objects %, policy intact %)',
+            top, ledger_ok, intact, policy_objects, policy_intact;
     END IF;
 
     IF receipts IS NULL THEN

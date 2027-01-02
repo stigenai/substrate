@@ -429,9 +429,9 @@ func testForkMigrationRejected(t *testing.T) {
 			FOR EACH ROW EXECUTE FUNCTION other()`},
 		"permissive function": {noPolicy, `CREATE OR REPLACE FUNCTION reject_supervisor_termination_mutation() RETURNS trigger
 			LANGUAGE plpgsql AS 'BEGIN RETURN NEW; END;'`},
-		"no receipt objects":    {noPolicy, "DROP TABLE supervisor_terminations; DROP FUNCTION reject_supervisor_termination_mutation()"},
-		"function only":         {noPolicy, "DROP TABLE supervisor_terminations"},
-		"unlogged receipts":     {noPolicy, "ALTER TABLE supervisor_terminations SET UNLOGGED"},
+		"no receipt objects": {noPolicy, "DROP TABLE supervisor_terminations; DROP FUNCTION reject_supervisor_termination_mutation()"},
+		"function only":      {noPolicy, "DROP TABLE supervisor_terminations"},
+		"unlogged receipts":  {noPolicy, "ALTER TABLE supervisor_terminations SET UNLOGGED"},
 		"partitioned receipts": {noPolicy, `DROP TABLE supervisor_terminations;
 			CREATE TABLE supervisor_terminations (atespace text NOT NULL, actor_name text NOT NULL, actor_uid text NOT NULL,
 				activation_id text NOT NULL, proto bytea NOT NULL,

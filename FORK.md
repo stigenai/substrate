@@ -544,7 +544,9 @@ Goose records only the version number. A v1.1.0-stigenai.2 database would skip
 upstream's 000005 and not create the ReferencePolicy tables. The replacement,
 `cmd/ateapi/internal/store/atepg/fork_migrations/900001_supervisor_termination.sql`,
 records 900001 in a separate ledger, `fork_schema_migrations`. It also deletes
-the fork's row 5 from `schema_migrations`.
+the fork's row 5 from `schema_migrations`. It also adds a trigger that rejects
+TRUNCATE on the receipts, which the fork's
+`000005_supervisor_termination.sql` does not have.
 
 `ateapi` does not run it yet. The rebase onto v1.2 must do these steps:
 

@@ -989,3 +989,21 @@ func TestNormalizeAndValidateSnapshotCapabilities(t *testing.T) {
 		})
 	}
 }
+
+// An upload report must not raise a snapshot that a suspend recorded as volumes
+// only, or a resume would restore the root file system.
+func TestApplyLatestDurableKeepsVolumesFidelity(t *testing.T) {
+	const volumes = ateapi.SnapshotFidelity_SNAPSHOT_FIDELITY_VOLUMES
+	snap := withDurable(t, 1, reportNode, ateapi.SnapshotStorageState_SNAPSHOT_STORAGE_STATE_PENDING)
+	snap.Fidelity = volumes
+	status := &ateapi.ActorStatus{LastAssignedGeneration: 1, Snapshots: []*ateapi.Snapshot{snap}}
+	report := &ateapi.SnapshotReport{Uuid: snap.GetUuid(), Generation: 1, Fidelity: ateapi.SnapshotFidelity_SNAPSHOT_FIDELITY_ROOTFS, Object: snap.GetDurableSnapshot().GetObject()}
+
+	if err := applyLatestDurable(context.Background(), status, report); err != nil {
+		t.Fatalf("applyLatestDurable() error = %v", err)
+	}
+
+	if got := snap.GetFidelity(); got != volumes {
+		t.Errorf("fidelity = %v, want %v", got, volumes)
+	}
+}

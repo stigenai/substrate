@@ -261,6 +261,7 @@ func TestSuspendActor_MarkedSuspending_ReentryKeepsPersistedSnapshotLocation(t *
 		{"async/rootfs", suspendAsync, ateletpb.UploadMode_UPLOAD_MODE_DEFERRED, "node-1", pending, "node-1", rootfs, memory},
 		{"sync/memory", suspendSync, ateletpb.UploadMode_UPLOAD_MODE_IMMEDIATE, "", completed, "", memory, rootfs},
 		{"async/volumes", suspendAsync, ateletpb.UploadMode_UPLOAD_MODE_DEFERRED, "node-1", pending, "node-1", volumes, rootfs},
+		{"async/rootfs-to-volumes", suspendAsync, ateletpb.UploadMode_UPLOAD_MODE_DEFERRED, "node-1", pending, "node-1", rootfs, volumes},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

@@ -66,14 +66,12 @@ func workloadSpecFromActorTemplate(actorTemplate *ateapi.ActorTemplate, actor *a
 						ActorMetadata: actorMetadata,
 					})
 				case dataSource.GetSupervisorBootstrap() != nil:
-					// The golden actor gets an empty projection. Every other
-					// actor needs the activation its resume recorded.
+					// The golden actor gets an empty projection, and so does an
+					// actor with no activation. checkSupervisorActivation
+					// refuses to resume the latter.
 					bootstrap := &ateletpb.SupervisorBootstrapDataSource{Profile: dataSource.GetSupervisorBootstrap().GetProfile()}
 					if !supervisorbootstrap.IsGoldenActor(actorTemplate, actor) {
 						activation := actor.GetStatus().GetSupervisorActivation()
-						if activation.GetActivationId() == "" {
-							return nil, errProtectedActivationMissing
-						}
 						bootstrap.ActivationId = activation.GetActivationId()
 						bootstrap.WorkerUid = activation.GetWorkerUid()
 					}
@@ -150,8 +148,6 @@ func workloadSpecFromActorTemplate(actorTemplate *ateapi.ActorTemplate, actor *a
 
 // errVolumeNotProvisioned reports a mounted external volume with no CSI volume.
 var errVolumeNotProvisioned = errors.New("volume is not provisioned for the actor")
-
-var errProtectedActivationMissing = errors.New("protected activation missing")
 
 // appendExternalVolumes maps template external volumes to resolved actor volumes
 // and appends them to workloadSpec if they are referenced in container

@@ -404,10 +404,12 @@ func isDebugRedact(fd protoreflect.FieldDescriptor) bool {
 // change is reviewed as a deliberate decision about what the logs may show.
 func TestDebugRedactFieldsArePinned(t *testing.T) {
 	want := map[string]bool{
-		"substrate.ateapi.v1.EnvVar.value":                           true,
-		"substrate.ateapi.v1.MintActorJwtResponse.actor_jwt":         true,
-		"substrate.ateapi.v1.MintWorkerActorJwtResponse.actor_jwt":   true,
-		"substrate.ateapi.v1.MintSupervisorBootstrapResponse.token":  true,
+		"substrate.ateapi.v1.EnvVar.value":                             true,
+		"substrate.ateapi.v1.GetActorInboundIdentityResponse.document": true,
+		"substrate.ateapi.v1.MintActorInboundJwtResponse.inbound_jwt":  true,
+		"substrate.ateapi.v1.MintActorJwtResponse.actor_jwt":           true,
+		"substrate.ateapi.v1.MintWorkerActorJwtResponse.actor_jwt":     true,
+		"substrate.ateapi.v1.MintSupervisorBootstrapResponse.token":    true,
 		"atelet.EnvVar.value":                                        true,
 		"ateworker.ContainerSpec.env":                                true,
 		"substrate.credprovider.v1.FetchSecretResponse.opaque_bytes": true,

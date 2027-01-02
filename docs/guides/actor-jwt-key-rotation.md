@@ -29,6 +29,10 @@ POOL="--name actor-id-jwt-pool --secret-namespace ate-system"
   process rereads the pool within a minute after that. Allow a few minutes.
 - **Reaching relying parties.** Each relying party caches the key set for its
   own period. Unless every relying party documents a shorter one, wait a day.
+- **Reaching inbound documents.** After the Secret reaches ate-api-server,
+  allow about two minutes for the pool reload and document refresh. Wait at
+  least 10 minutes after you add the key before you activate it. Use the longer
+  wait if another relying party has a longer cache period.
 - **Tokens in flight.** A token is valid for up to an hour. The egress gateway
   reuses a token until a third of its lifetime is left, so a token signed just
   before the new key took over can still be presented, and has to verify, for

@@ -714,12 +714,23 @@ func TestVerifySubstrateClaims(t *testing.T) {
 				return c.Kind == actoridjwt.KindWorkerForActor && c.Substrate != nil && c.Substrate.Atespace == "a"
 			}},
 		{"not an object", withClaim("actor.ate.dev", "junk"), "actor.ate.dev", nil},
+		{"inbound caller not an object", withClaim("inbound-caller.ate.dev", "junk"), "inbound-caller.ate.dev", nil},
 		{"null", withClaim("actor.ate.dev", nil), "", func(c *Claims) bool { return c.Kind == actoridjwt.KindUnspecified && c.Substrate == nil }},
 		{"both", func() map[string]any {
 			c := withClaim("actor.ate.dev", map[string]string{"atespace": "a"})
 			c["worker-for-actor.ate.dev"] = map[string]string{"atespace": "a"}
 			return c
-		}(), "both", nil},
+		}(), "multiple Substrate claims", nil},
+		{"actor and inbound caller", func() map[string]any {
+			c := withClaim("actor.ate.dev", map[string]string{"atespace": "a"})
+			c["inbound-caller.ate.dev"] = map[string]string{"activationID": "activation", "caller": "spiffe://example.test/caller"}
+			return c
+		}(), "multiple Substrate claims", nil},
+		{"worker and inbound caller", func() map[string]any {
+			c := withClaim("worker-for-actor.ate.dev", map[string]string{"atespace": "a"})
+			c["inbound-caller.ate.dev"] = map[string]string{"activationID": "activation", "caller": "spiffe://example.test/caller"}
+			return c
+		}(), "multiple Substrate claims", nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			got, err := v.Verify(context.Background(), mintJWT(t, "ES256", "ec-1", key, tc.claims), time.Now())
@@ -736,6 +747,13 @@ func TestVerifySubstrateClaims(t *testing.T) {
 				t.Errorf("claims = %+v", got.SubstrateClaims)
 			}
 		})
+	}
+}
+
+func TestParseJWKSNotJSON(t *testing.T) {
+	var syntaxErr *json.SyntaxError
+	if keys, err := ParseJWKS(context.Background(), []byte("{")); !errors.As(err, &syntaxErr) {
+		t.Fatalf("ParseJWKS = %v, %v, want a JSON syntax error", keys, err)
 	}
 }
 

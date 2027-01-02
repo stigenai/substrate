@@ -46,6 +46,10 @@ cannot overload ate-idp-server.
 
 ## The token
 
+An [inbound caller token](actor-inbound-identity.md) has the
+`inbound-caller.ate.dev` claim. It identifies the caller of one actor activation.
+Actor JWT verifiers refuse this token kind.
+
 ### Header
 
 | Field | Value |

@@ -18,6 +18,7 @@ import (
 	"context"
 
 	"go.ate.dev/substrate/api/ateapi/v1"
+	"go.ate.dev/substrate/internal/inboundidentity"
 	"go.ate.dev/substrate/internal/preview"
 	"go.ate.dev/substrate/internal/resources"
 	"go.ate.dev/substrate/internal/supervisorbootstrap"
@@ -65,6 +66,9 @@ func ValidateCustom_CreateActorTemplateRequest_ActorTemplate(_ context.Context, 
 	}
 	if _, err := supervisorbootstrap.Describe(value); err != nil {
 		errs = append(errs, field.Invalid(fldPath, "supervisor bootstrap", err.Error()))
+	}
+	if _, err := inboundidentity.Describe(value); err != nil {
+		errs = append(errs, field.Invalid(fldPath, "inbound identity", err.Error()))
 	}
 	declared := make(map[string]bool, len(value.GetVolumes()))
 	for _, vol := range value.GetVolumes() {

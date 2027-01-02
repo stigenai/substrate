@@ -59,7 +59,7 @@ func (s *Server) MintWorkerActorJwt(ctx context.Context, req *ateapi.MintWorkerA
 	// The node check comes first so a node that does not host the actor gets
 	// NotFound whatever UID it sends, and cannot use the UID check to learn
 	// that the actor exists.
-	if err := s.checkActorOnNode(ctx, dbActor, caller.NodeName, "JWT"); err != nil {
+	if err := s.checkActorOnNode(ctx, dbActor, caller.NodeName, "worker-for-actor JWT"); err != nil {
 		return nil, err
 	}
 	// A stale UID is Aborted, as in MintWorkerActorCertificate.
@@ -99,14 +99,14 @@ func (s *Server) MintWorkerActorJwt(ctx context.Context, req *ateapi.MintWorkerA
 	}, nil
 }
 
-// checkActorOnNode refuses a mint from an atelet whose node does not host the
+// checkActorOnNode refuses a call from an atelet whose node does not host the
 // actor, as RequestActorSuspend does. Authoritative state decides, never the
 // request. The refusal is NotFound, so a node learns nothing about actors it
-// does not host. credential names what the caller mints, for the refusal log.
+// does not host. credential names what the caller asks for, in the refusal log.
 func (s *Server) checkActorOnNode(ctx context.Context, actor *ateapi.Actor, callerNode, credential string) error {
 	hostingNode := controlapi.HostingNode(actor)
 	if hostingNode == "" || hostingNode != callerNode {
-		slog.WarnContext(ctx, "Refusing a worker-for-actor "+credential+" for an actor the caller's node does not host",
+		slog.WarnContext(ctx, "Refusing a "+credential+" for an actor the caller's node does not host",
 			slog.String("actor", resources.ActorRefFromActor(actor).String()),
 			slog.String("hosting_node", hostingNode),
 			slog.String("caller_node", callerNode))

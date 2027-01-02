@@ -418,7 +418,7 @@ func main() {
 	}
 	defer ateapiConn.Close()
 	workerService := ateapi.NewWorkerServiceClient(ateapiConn)
-	systemInfoVolumes := newSystemInfoVolumeRefresher(trustBundleSource, trustBundles.Informer(), withSupervisorBootstrap(workerService))
+	systemInfoVolumes := newSystemInfoVolumeRefresher(trustBundleSource, trustBundles.Informer(), withWorkerService(workerService))
 
 	if err := snapshottracker.MigrateSnapshotStateFiles(); err != nil {
 		serverboot.Fatal(ctx, "Failed to migrate the actors' snapshot state files", err)
@@ -468,6 +468,7 @@ func main() {
 	)
 	store.s = wmService
 	snapshots.Start()
+	systemInfoVolumes.mustLoadInbound(ctx, nodepath.ActorsDir)
 	go systemInfoVolumes.run(ctx)
 
 	herderCaller, err := spiffeid.FromString(*herderAllowedSPIFFEID)
@@ -989,7 +990,7 @@ func (s *Atelet) Checkpoint(ctx context.Context, req *ateletpb.CheckpointRequest
 	if errs := apivalidation.ValidateCheckpointRequest(ctx, req); len(errs) > 0 {
 		return nil, resources.ToAPIError(errs)
 	}
-	if err := validateSupervisorSnapshot(req.GetSpec(), req.GetSnapshot()); err != nil {
+	if err := validateProtectedSnapshot(req.GetSpec(), req.GetSnapshot()); err != nil {
 		return nil, err
 	}
 
@@ -1639,7 +1640,7 @@ func (s *Atelet) Restore(ctx context.Context, req *ateletpb.RestoreRequest) (res
 	if err := validateSupervisorTarget(req.GetSpec(), req.GetWorkerPodUid()); err != nil {
 		return nil, err
 	}
-	if err := validateSupervisorSnapshot(req.GetSpec(), req.GetSnapshot()); err != nil {
+	if err := validateProtectedSnapshot(req.GetSpec(), req.GetSnapshot()); err != nil {
 		return nil, err
 	}
 

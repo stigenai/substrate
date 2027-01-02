@@ -30,6 +30,7 @@ import (
 	"go.ate.dev/substrate/internal/apierror"
 	"go.ate.dev/substrate/internal/ateattr"
 	"go.ate.dev/substrate/internal/hardware"
+	"go.ate.dev/substrate/internal/inboundidentity"
 	"go.ate.dev/substrate/internal/preview"
 	"go.ate.dev/substrate/internal/proto/ateletpb"
 	"go.ate.dev/substrate/internal/resources"
@@ -172,24 +173,27 @@ func (w *ActorWorkflow) loadActorForResume(ctx context.Context, actorRef resourc
 	if err != nil {
 		return nil, nil, err
 	}
-	if err := validateSupervisorRestore(actor, actorTemplate); err != nil {
+	if err := validateProtectedRestore(actor, actorTemplate); err != nil {
 		return nil, nil, err
 	}
 	return actor, actorTemplate, nil
 }
 
-// validateSupervisorRestore refuses to restore process memory for a protected
-// supervisor: that memory can hold a credential an earlier activation read.
-func validateSupervisorRestore(actor *ateapi.Actor, tmpl *ateapi.ActorTemplate) error {
+// validateProtectedRestore refuses process memory that can hold an earlier activation's credential.
+func validateProtectedRestore(actor *ateapi.Actor, tmpl *ateapi.ActorTemplate) error {
 	activation, err := supervisorbootstrap.Describe(tmpl)
 	if err != nil {
 		return apierror.FailedPrecondition("ActorTemplate is not a valid protected supervisor: %v", err)
 	}
-	if activation == nil {
+	inbound, err := inboundidentity.Describe(tmpl)
+	if err != nil {
+		return apierror.FailedPrecondition("ActorTemplate has invalid inbound identity: %v", err)
+	}
+	if activation == nil && inbound == nil {
 		return nil
 	}
 	if snap := snapshotToResume(actor.GetStatus()); snap.GetFidelity() == ateapi.SnapshotFidelity_SNAPSHOT_FIDELITY_MEMORY && !templateReplaced(snap, tmpl) {
-		return apierror.FailedPrecondition("protected supervisor cannot restore a memory snapshot")
+		return apierror.FailedPrecondition("an actor with a supervisor bootstrap or inbound identity cannot restore a memory snapshot")
 	}
 	return nil
 }
@@ -492,8 +496,13 @@ func (w *ActorWorkflow) assignWorkerAttempt(ctx context.Context, actorRef resour
 	if err != nil {
 		return nil, nil, apierror.FailedPrecondition("ActorTemplate is not a valid protected supervisor: %v", err)
 	}
+	inbound, err := inboundidentity.Describe(actorTemplate)
+	if err != nil {
+		return nil, nil, apierror.FailedPrecondition("ActorTemplate has invalid inbound identity: %v", err)
+	}
 	if supervisorbootstrap.IsGoldenActor(actorTemplate, actor) {
 		activation = nil
+		inbound = nil
 	}
 	start := time.Now()
 	outcome := ateattr.SchedulerOutcomeError
@@ -588,6 +597,13 @@ func (w *ActorWorkflow) assignWorkerAttempt(ctx context.Context, actorRef resour
 			toUpdate.Status.SupervisorActivation = proto.CloneOf(activation)
 			toUpdate.Status.SupervisorActivation.ActivationId = uuid.NewString()
 			toUpdate.Status.SupervisorActivation.WorkerUid = bound.GetWorkerPodUid()
+		}
+		toUpdate.Status.InboundActivation = nil
+		if inbound != nil {
+			toUpdate.Status.InboundActivation = &ateapi.InboundActivation{
+				ActivationId: uuid.NewString(),
+				TemplateUid:  actorTemplate.GetMetadata().GetUid(),
+			}
 		}
 		return nil
 	})
@@ -837,6 +853,19 @@ func (w *ActorWorkflow) ensureAteletRestored(ctx context.Context, actorRef resou
 	}
 	if err := checkSupervisorActivation(actor, actorTemplate); err != nil {
 		return tele, 0, "", err
+	}
+
+	// A re-entered resume keeps its activation, so a retry cannot repair one
+	// that is absent or that belongs to a replaced template.
+	inbound, err := inboundidentity.Describe(actorTemplate)
+	if err != nil {
+		return tele, 0, "", apierror.FailedPrecondition("ActorTemplate has invalid inbound identity: %v", err)
+	}
+	if inbound != nil && !supervisorbootstrap.IsGoldenActor(actorTemplate, actor) {
+		activation := actor.GetStatus().GetInboundActivation()
+		if activation.GetActivationId() == "" || activation.GetTemplateUid() != actorTemplate.GetMetadata().GetUid() {
+			return tele, 0, "", w.crashActorAndFail(ctx, actorRef, ateattr.OperationResume, crashMessageInboundActivationStale)
+		}
 	}
 
 	assignment := actor.GetStatus().GetWorkerAssignment()

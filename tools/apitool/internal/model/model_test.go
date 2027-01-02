@@ -338,11 +338,13 @@ func TestBuild_Annotations(t *testing.T) {
 	}
 
 	wantFieldGates := map[string]*model.FieldPreviewGate{
+		"ActorStatus.inbound_activation":                {Name: "ActorInboundIdentity", AllowWhenDisabled: true},
 		"ActorStatus.external_volumes":                  {Name: "ExternalVolumes", AllowWhenDisabled: true},
 		"ActorTemplate.golden_egress_policy":            {Name: "GoldenEgressPolicy"},
 		"HttpsRule.tls_effects":                         {Name: "EgressClientCertificates"},
 		"MintActorJwtRequest.client_certificate_sha256": {Name: "EgressClientCertificates"},
 		"SnapshotConfig.storage_location":               {Name: "PerTemplateSnapshotLocation"},
+		"SystemInfoDataSource.inbound_identity":         {Name: "ActorInboundIdentity"},
 		"Volume.external":                               {Name: "ExternalVolumes"},
 	}
 	gotFieldGates := map[string]*model.FieldPreviewGate{}

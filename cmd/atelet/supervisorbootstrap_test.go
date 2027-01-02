@@ -49,7 +49,7 @@ func protectedVolume(root string) *systemInfoVolume {
 
 func TestSupervisorProjectionPrivate(t *testing.T) {
 	client := &bootstrapClient{}
-	r := newSystemInfoVolumeRefresher(nil, nil, withSupervisorBootstrap(client))
+	r := newSystemInfoVolumeRefresher(nil, nil, withWorkerService(client))
 	v := protectedVolume(filepath.Join(t.TempDir(), "protected"))
 	ref := resources.ActorRef{Atespace: "team-a", Name: "actor"}
 	if _, err := r.Register(t.Context(), "actor-uid", ref, []*systemInfoVolume{v}); err != nil {
@@ -83,7 +83,7 @@ func TestSupervisorProjectionPrivate(t *testing.T) {
 
 func TestSupervisorEmptyActivationNeverMints(t *testing.T) {
 	client := &bootstrapClient{}
-	r := newSystemInfoVolumeRefresher(nil, nil, withSupervisorBootstrap(client))
+	r := newSystemInfoVolumeRefresher(nil, nil, withWorkerService(client))
 	v := protectedVolume(filepath.Join(t.TempDir(), "golden"))
 	b := v.Spec.DataSources[0].GetSupervisorBootstrap()
 	b.ActivationId = ""
@@ -100,12 +100,25 @@ func TestSupervisorEmptyActivationNeverMints(t *testing.T) {
 	}
 }
 
+func TestSupervisorProjectionWithoutWorkerNeverMints(t *testing.T) {
+	client := &bootstrapClient{}
+	r := newSystemInfoVolumeRefresher(nil, nil, withWorkerService(client))
+	v := protectedVolume(filepath.Join(t.TempDir(), "protected"))
+	v.Spec.DataSources[0].GetSupervisorBootstrap().WorkerUid = ""
+	if _, err := r.Register(t.Context(), "actor-uid", resources.ActorRef{Atespace: "team-a", Name: "actor"}, []*systemInfoVolume{v}); err == nil {
+		t.Fatal("projection without a worker accepted")
+	}
+	if client.request != nil {
+		t.Fatal("projection without a worker asked for a token")
+	}
+}
+
 func TestSupervisorProjectionUnavailableFailsClosed(t *testing.T) {
 	for _, configured := range []bool{false, true} {
 		t.Run(fmt.Sprint(configured), func(t *testing.T) {
 			var opts []refresherOption
 			if configured {
-				opts = append(opts, withSupervisorBootstrap(&bootstrapClient{err: fmt.Errorf("private-secret-should-not-log")}))
+				opts = append(opts, withWorkerService(&bootstrapClient{err: fmt.Errorf("private-secret-should-not-log")}))
 			}
 			r := newSystemInfoVolumeRefresher(nil, nil, opts...)
 			v := protectedVolume(filepath.Join(t.TempDir(), "protected"))
@@ -141,13 +154,13 @@ func TestSupervisorTargetAndSnapshotBoundary(t *testing.T) {
 
 	memory := &ateletpb.Snapshot{Fidelity: ateletpb.SnapshotFidelity_SNAPSHOT_FIDELITY_MEMORY}
 	rootfs := &ateletpb.Snapshot{Fidelity: ateletpb.SnapshotFidelity_SNAPSHOT_FIDELITY_ROOTFS}
-	if err := validateSupervisorSnapshot(spec, memory); err == nil || !strings.Contains(err.Error(), "exclude guest memory") {
+	if err := validateProtectedSnapshot(spec, memory); err == nil || !strings.Contains(err.Error(), "exclude guest memory") {
 		t.Fatalf("memory snapshot boundary: %v", err)
 	}
-	if err := validateSupervisorSnapshot(spec, rootfs); err != nil {
+	if err := validateProtectedSnapshot(spec, rootfs); err != nil {
 		t.Fatalf("rootfs snapshot: %v", err)
 	}
-	if err := validateSupervisorSnapshot(&ateletpb.WorkloadSpec{}, memory); err != nil {
+	if err := validateProtectedSnapshot(&ateletpb.WorkloadSpec{}, memory); err != nil {
 		t.Fatalf("ordinary spec: %v", err)
 	}
 }

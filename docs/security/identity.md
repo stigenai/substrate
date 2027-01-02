@@ -38,6 +38,10 @@ designed.
 
 Substrate does not see Alice's SSO token.
 
+An opted-in actor can verify the frontend's SPIFFE ID from a short-lived token.
+The frontend gets the token from ate-api-server and sends it with the request.
+See [Actor inbound identity](../guides/actor-inbound-identity.md).
+
 ## SRE / dev → Substrate
 
 ![SRE debugging flow](../assets/identity-sre-debugging.svg)

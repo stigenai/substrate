@@ -16,11 +16,18 @@ package e2e
 
 import (
 	"context"
+	"crypto/tls"
+	"crypto/x509"
 	"fmt"
+	"testing"
 	"time"
 
+	"go.ate.dev/substrate/api/ateapi/v1"
 	"go.ate.dev/substrate/internal/ateclient"
+	"go.ate.dev/substrate/internal/portforward"
 	"go.ate.dev/substrate/pkg/client/clientset/versioned"
+	"google.golang.org/grpc"
+	"google.golang.org/grpc/credentials"
 	apiextensionsclientset "k8s.io/apiextensions-api/pkg/client/clientset/clientset"
 	"k8s.io/client-go/kubernetes"
 )
@@ -84,4 +91,34 @@ func NewClients(ctx context.Context) (*Clients, error) {
 
 func (c *Clients) Close() {
 	c.SubstrateAPI.Close()
+}
+
+// ControlClientWithCertificate dials ateapi with the client's mTLS certificate.
+func ControlClientWithCertificate(t *testing.T, ctx context.Context, clients *Clients, cert tls.Certificate) ateapi.ControlClient {
+	t.Helper()
+	config, err := ateclient.LoadKubeConfig(KubeConfig, KubeContext)
+	if err != nil {
+		t.Fatalf("load kubeconfig: %v", err)
+	}
+	ns, name := SystemNamespace(), ResourceName("api")
+	port, stop, err := portforward.ServicePortForward(ctx, config, clients.K8s, ns, name, 443)
+	if err != nil {
+		t.Fatalf("port-forward ateapi: %v", err)
+	}
+	t.Cleanup(stop)
+	roots := x509.NewCertPool()
+	if !roots.AppendCertsFromPEM([]byte(ServiceDNSTrustBundle(t, ctx, clients))) {
+		t.Fatal("the service DNS trust bundle holds no certificate")
+	}
+	creds := credentials.NewTLS(&tls.Config{
+		MinVersion: tls.VersionTLS13, RootCAs: roots, ServerName: name + "." + ns + ".svc",
+		Certificates: []tls.Certificate{cert},
+	})
+	opts := append(previewDialOptions(), grpc.WithTransportCredentials(creds))
+	conn, err := grpc.NewClient(fmt.Sprintf("127.0.0.1:%d", port), opts...)
+	if err != nil {
+		t.Fatalf("dial ateapi: %v", err)
+	}
+	t.Cleanup(func() { conn.Close() })
+	return ateapi.NewControlClient(conn)
 }

@@ -4011,7 +4011,7 @@ func Validate_StopWorkloadRequest(
 	return errs
 }
 
-var unionMembershipFor_go_ate_dev_substrate_internal_proto_ateletpb_SystemInfoDataSource_ = validate.NewUnionMembership(validate.NewUnionMember("actor_metadata"), validate.NewUnionMember("trust_bundle"), validate.NewUnionMember("supervisor_bootstrap"))
+var unionMembershipFor_go_ate_dev_substrate_internal_proto_ateletpb_SystemInfoDataSource_ = validate.NewUnionMembership(validate.NewUnionMember("actor_metadata"), validate.NewUnionMember("trust_bundle"), validate.NewUnionMember("supervisor_bootstrap"), validate.NewUnionMember("inbound_identity"))
 
 // Validate_SystemInfoDataSource validates an instance of SystemInfoDataSource according
 // to declarative validation rules in the API schema.
@@ -4037,6 +4037,12 @@ func Validate_SystemInfoDataSource(
 				return false
 			}
 			return obj.SupervisorBootstrap != nil
+		},
+		func(obj *ateletpb.SystemInfoDataSource) bool {
+			if obj == nil {
+				return false
+			}
+			return obj.InboundIdentity != nil
 		}); len(e) != 0 {
 		errs = append(errs, e...)
 	}
@@ -4127,6 +4133,34 @@ func Validate_SystemInfoDataSource(
 				return oldObj.SupervisorBootstrap
 			})
 		errs = append(errs, fn(fldPath.Child("supervisor_bootstrap"), obj.SupervisorBootstrap, oldVal, oldObj != nil)...)
+	}
+
+	{ // field ateletpb.SystemInfoDataSource.InboundIdentity
+		fn := func(
+			fldPath *field.Path,
+			obj, oldObj *ateletpb.InboundIdentityDataSource,
+			oldValueCorrelated bool) (errs field.ErrorList) {
+			// don't revalidate unchanged data
+			if oldValueCorrelated && op.Type == operation.Update {
+				if ateDeepEqual(obj, oldObj) {
+					return nil
+				}
+			}
+			// call field-attached validations
+			earlyReturn := false
+			if e := validate.OptionalPointer(ctx, op, fldPath, obj, oldObj).MarkShortCircuit(); len(e) != 0 {
+				earlyReturn = true
+			}
+			if earlyReturn {
+				return // do not proceed
+			}
+			return
+		}
+		oldVal := safe.Field(oldObj,
+			func(oldObj *ateletpb.SystemInfoDataSource) *ateletpb.InboundIdentityDataSource {
+				return oldObj.InboundIdentity
+			})
+		errs = append(errs, fn(fldPath.Child("inbound_identity"), obj.InboundIdentity, oldVal, oldObj != nil)...)
 	}
 
 	return errs

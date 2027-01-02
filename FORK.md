@@ -414,6 +414,28 @@ new files have no entry: `aws`, `static-worker` and `layerfs-e2e`.
   but no upstream release has it yet.
 - **Remove when:** the stack moves to an upstream tag with ca89b3db24.
 
+### actor-inbound-identity
+
+- **Status:** `candidate`
+- **Upstream files:** `api/ateapi/v1/ateapi{.proto,.pb.go,_grpc.pb.go}`,
+  `cmd/ate-idp-server/internal/server/server{,_test}.go`,
+  `cmd/ateapi/internal/{apivalidation,authz,controlapi,functionaltest,workerservice}/`,
+  `cmd/atelet/{inboundidentity.go,inboundidentity_test.go,main.go,supervisorbootstrap_test.go,systeminfovolume.go}`,
+  `cmd/atelet/internal/apivalidation/zz_generated.validation.go`,
+  `internal/{actoridjwt,inboundidentity,oidcjwt}/`,
+  `internal/e2e/{clients.go,fixture.go,probe.go,suites/identity/identity_test.go}`,
+  `internal/objectstoreplugin/actorauthz/actorauthz_test.go`,
+  `internal/preview/preview.go`, `internal/proto/ateletpb/atelet{.proto,.pb.go}`,
+  `internal/protoredact/protoredact_test.go`, `pkg/inboundidentity/`,
+  `pkg/objectstore/actorauthz/actorauthz_test.go`, `pkg/oidcjwt/oidcjwt_test.go`,
+  `tools/apitool/internal/model/model_test.go`, `README.md`,
+  `docs/guides/{actor-inbound-identity,actor-jwt-key-rotation,actor-jwts,authorization}.md`,
+  `docs/reference/{api-guide,preview-gates}.md`, and `docs/security/identity.md`.
+- **Reason:** specialist actors must authenticate inbound callers without a
+  provisioned secret. The fork adds a public SystemInfo document, a recorded
+  activation, two RPCs, and an atelet refresh.
+- **Remove when:** upstream adds an equivalent source.
+
 ### actor-isolation-delete
 
 - **Status:** `test-only`
@@ -517,6 +539,9 @@ Upstream v1.1.0 took numbers that the fork used on v1.0.1. The fork now uses:
 |---|---|---|
 | `HttpsRule.path_prefixes`, `HttpsRule.paths` | 5, 6 | 4 is `tls_effects` |
 | `ActorStatus.supervisor_activation`, `supervisor_stop`, `supervisor_stop_node` | 9, 10, 11 | 8 is `external_volumes` |
+| `ActorStatus.inbound_activation` | 12 | Unused |
+| `SystemInfoDataSource.inbound_identity` | 4 | Unused |
+| `ateletpb.SystemInfoDataSource.inbound_identity` | 4 | Unused |
 | `ActorCrash.worker_pod_uid` | 3 | 2 is `crash_time` |
 | `atepg` migration `supervisor_termination` | 000005 | 000002 is `csi_drivers` |
 

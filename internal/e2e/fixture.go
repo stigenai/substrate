@@ -91,9 +91,15 @@ func decodeSubstrateTemplates(t *testing.T, rendered []byte) []*ateapi.ActorTemp
 type FixtureOption func(*fixtureConfig)
 
 type fixtureConfig struct {
+	templateMutation      func(*ateapi.ActorTemplate)
 	templateValues        map[string]string
 	imageUser             string
 	disableGoldenSnapshot bool
+}
+
+// WithTemplateMutation changes a fixture template before creation.
+func WithTemplateMutation(mutate func(*ateapi.ActorTemplate)) FixtureOption {
+	return func(c *fixtureConfig) { c.templateMutation = mutate }
 }
 
 // WithTemplateValue replaces the inline placeholder ${name} in the fixture's
@@ -181,6 +187,9 @@ func DeploySubstrateFixture(t *testing.T, ctx context.Context, clients *Clients,
 
 	atespace := templates[0].GetMetadata().GetAtespace()
 	for _, tmpl := range templates {
+		if cfg.templateMutation != nil {
+			cfg.templateMutation(tmpl)
+		}
 		if got := tmpl.GetMetadata().GetAtespace(); got != atespace {
 			t.Fatalf("fixture %s declares templates in different atespaces (%q and %q)", manifests.Template, atespace, got)
 		}

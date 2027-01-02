@@ -24,6 +24,7 @@ import (
 	"go.ate.dev/substrate/api/ateapi/v1"
 	"go.ate.dev/substrate/internal/preview"
 	"go.ate.dev/substrate/internal/resources"
+	"google.golang.org/protobuf/encoding/protojson"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/timestamppb"
 	"k8s.io/apimachinery/pkg/util/validation/field"
@@ -298,6 +299,80 @@ func TestValidateCreateActorTemplateRequest_PreviewRestricted(t *testing.T) {
 			field.Forbidden(field.NewPath("actor_template", "snapshot_config", "storage_location"), ""),
 		}
 		assertValidateErr(t, ValidateCreateActorTemplateRequest(ctx, gates, req), want)
+	})
+}
+
+func TestValidateCreateActorTemplateRequest_InboundIdentityPreview(t *testing.T) {
+	req := &ateapi.CreateActorTemplateRequest{ActorTemplate: validActorTemplate(func(tmpl *ateapi.ActorTemplate) {
+		tmpl.SnapshotConfig.PreferredFidelity = ateapi.SnapshotFidelity_SNAPSHOT_FIDELITY_VOLUMES
+	})}
+	var volume ateapi.Volume
+	if err := protojson.Unmarshal([]byte(`{
+		"name": "inbound",
+		"systemInfo": {"dataSources": [{"inboundIdentity": {
+			"profile": "inbound-identity-v1",
+			"allowedCallerSpiffeIds": ["spiffe://cluster.local/ns/app/sa/frontend"]
+		}}]}
+	}`), &volume); err != nil {
+		t.Fatal(err)
+	}
+	req.ActorTemplate.Volumes = []*ateapi.Volume{&volume}
+	path := field.NewPath("actor_template", "volumes").Index(0).Child("system_info", "data_sources").Index(0).Child("inbound_identity")
+	assertValidateErr(t, ValidateCreateActorTemplateRequest(context.Background(), previewForTest(t, ""), req),
+		field.ErrorList{field.Forbidden(path, "")})
+	assertValidateErr(t, ValidateCreateActorTemplateRequest(context.Background(), previewForTest(t, "ALL"), req), nil)
+	for _, row := range []struct {
+		name   string
+		change func(*ateapi.ActorTemplate, *ateapi.SystemInfoVolumeSource)
+	}{
+		{"unsupported profile", func(_ *ateapi.ActorTemplate, volume *ateapi.SystemInfoVolumeSource) {
+			volume.DataSources[0].InboundIdentity.Profile = "unsupported"
+		}},
+		{"non-SPIFFE caller", func(_ *ateapi.ActorTemplate, volume *ateapi.SystemInfoVolumeSource) {
+			volume.DataSources[0].InboundIdentity.AllowedCallerSpiffeIds = []string{"https://example.test/caller"}
+		}},
+		{"memory fidelity", func(template *ateapi.ActorTemplate, _ *ateapi.SystemInfoVolumeSource) {
+			template.SnapshotConfig.PreferredFidelity = ateapi.SnapshotFidelity_SNAPSHOT_FIDELITY_MEMORY
+		}},
+		{"second source", func(_ *ateapi.ActorTemplate, volume *ateapi.SystemInfoVolumeSource) {
+			volume.DataSources = append(volume.DataSources, &ateapi.SystemInfoDataSource{
+				ActorMetadata: &ateapi.ActorMetadataDataSource{Items: []*ateapi.ActorMetadataItem{
+					{Field: ateapi.ActorMetadataField_ACTOR_METADATA_FIELD_NAME, Path: "actor-name"},
+				}},
+			})
+		}},
+	} {
+		t.Run(row.name, func(t *testing.T) {
+			invalid := proto.CloneOf(req)
+			row.change(invalid.ActorTemplate, invalid.ActorTemplate.Volumes[0].SystemInfo)
+			assertValidateErr(t, ValidateCreateActorTemplateRequest(t.Context(), previewForTest(t, "ALL"), invalid),
+				field.ErrorList{field.Invalid(field.NewPath("actor_template"), "inbound identity", "")})
+		})
+	}
+	callers := volume.SystemInfo.DataSources[0].InboundIdentity
+	t.Run("duplicate callers", func(t *testing.T) {
+		caller := callers.AllowedCallerSpiffeIds[0]
+		callers.AllowedCallerSpiffeIds = []string{caller, caller}
+		errs := ValidateCreateActorTemplateRequest(context.Background(), previewForTest(t, "ALL"), req)
+		for _, err := range errs {
+			if err.Type == field.ErrorTypeDuplicate && err.Field == path.Child("allowed_caller_spiffe_ids").Index(1).String() {
+				return
+			}
+		}
+		t.Fatalf("expected duplicate caller error, got %v", errs)
+	})
+	t.Run("too many callers", func(t *testing.T) {
+		callers.AllowedCallerSpiffeIds = make([]string, 17)
+		for i := range callers.AllowedCallerSpiffeIds {
+			callers.AllowedCallerSpiffeIds[i] = fmt.Sprintf("spiffe://example.test/caller-%d", i)
+		}
+		errs := ValidateCreateActorTemplateRequest(context.Background(), previewForTest(t, "ALL"), req)
+		for _, err := range errs {
+			if err.Type == field.ErrorTypeTooMany && err.Field == path.Child("allowed_caller_spiffe_ids").String() {
+				return
+			}
+		}
+		t.Fatalf("expected too many callers error, got %v", errs)
 	})
 }
 

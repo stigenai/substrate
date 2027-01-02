@@ -352,6 +352,9 @@ var defaultRPCPermissions = map[string]rpcRule{
 	ateapi.Control_MintActorJwt_FullMethodName: rule(checksOf(func(r *ateapi.MintActorJwtRequest) ([]check, field.ErrorList) {
 		return onActor(RelationCanMintActorJWT, r.GetActor(), field.NewPath("actor"))
 	})),
+	ateapi.Control_MintActorInboundJwt_FullMethodName: rule(checksOf(func(r *ateapi.MintActorInboundJwtRequest) ([]check, field.ErrorList) {
+		return onActor(RelationCanMintActorInboundJWT, r.GetActor(), field.NewPath("actor"))
+	})),
 	ateapi.Control_MintActorCertificate_FullMethodName: rule(checksOf(func(r *ateapi.MintActorCertificateRequest) ([]check, field.ErrorList) {
 		return onActor(RelationCanMintActorCertificate, r.GetActor(), field.NewPath("actor"))
 	})),
@@ -396,5 +399,6 @@ var defaultRPCPermissions = map[string]rpcRule{
 	ateapi.WorkerService_MintWorkerActorCertificate_FullMethodName: inHandler("ateletauth: caller is atelet on the node of the Worker the Actor is assigned to"),
 	ateapi.WorkerService_MintWorkerActorJwt_FullMethodName:         inHandler("ateletauth: caller is atelet on the node hosting the Actor"),
 	ateapi.WorkerService_MintSupervisorBootstrap_FullMethodName:    inHandler("ateletauth: caller is atelet on the node of the Worker holding the Actor's current supervisor activation"),
+	ateapi.WorkerService_GetActorInboundIdentity_FullMethodName:    inHandler("ateletauth: caller is atelet on the node hosting the Actor"),
 	ateapi.WorkerService_ReportActorSnapshotState_FullMethodName:   inHandler("ateletauth: caller is atelet on the node the Actor is placed on"),
 }

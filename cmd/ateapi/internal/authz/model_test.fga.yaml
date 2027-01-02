@@ -610,6 +610,16 @@ tests:
         assertions:
           can_mint_actor_jwt: false
           can_mint_actor_certificate: false
+  - name: Actor inbound identity
+    check:
+      - user: user:dave # Atespace viewer
+        object: actor:runner-1
+        assertions:
+          can_mint_actor_inbound_jwt: true
+      - user: user:sys-egress
+        object: actor:runner-1
+        assertions:
+          can_mint_actor_inbound_jwt: false
   - name: 10. CSI Drivers (Inherited from Global)
     check:
       - user: user:carol # Global owner

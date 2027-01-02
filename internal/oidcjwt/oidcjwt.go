@@ -68,6 +68,7 @@ type parseClaims struct {
 	// parsing beyond this struct.
 	Actor          json.RawMessage `json:"actor.ate.dev,omitempty"`
 	WorkerForActor json.RawMessage `json:"worker-for-actor.ate.dev,omitempty"`
+	InboundCaller  json.RawMessage `json:"inbound-caller.ate.dev,omitempty"`
 
 	// Kubernetes legacy token claims.
 	LegacyNamespace          string `json:"kubernetes.io/serviceaccount/namespace,omitempty"`
@@ -107,10 +108,9 @@ type Claims struct {
 }
 
 // SubstrateClaims are the claims the actor-id JWT issuer adds to the tokens it
-// mints. Kind says which claim the token carried, KindActor for the actor's
-// own token or KindWorkerForActor for a Substrate component acting on the
+// mints. Kind identifies the actor, a caller, or a component that acts on the
 // actor's behalf, and Substrate holds it. A token carrying neither has
-// KindUnspecified and a nil Substrate. A token carrying both is refused.
+// KindUnspecified and a nil Substrate. Verify refuses multiple claims.
 //
 // Only a Verifier built with WithSubstrateClaims fills these in. Any issuer can
 // put the claim names in a token, so a verifier for another issuer leaves them
@@ -196,7 +196,7 @@ type Verifier struct {
 type Option func(*Verifier)
 
 // WithSubstrateClaims makes Verify decode Substrate's claims into
-// Claims.SubstrateClaims and refuse a token that carries both or a malformed
+// Claims.SubstrateClaims and refuse a token that carries multiple claims or a malformed
 // one. It is for the verifier of the actor-id JWT issuer, whose tokens are the
 // only ones those claims mean anything on.
 func WithSubstrateClaims() Option { return func(v *Verifier) { v.substrate = true } }
@@ -376,12 +376,15 @@ func decodeSubstrateClaims(raw parseClaims) (SubstrateClaims, error) {
 	if wire.WorkerForActor, err = decodeSubstrateClaim("worker-for-actor.ate.dev", raw.WorkerForActor); err != nil {
 		return SubstrateClaims{}, err
 	}
-	if wire.Actor == nil && wire.WorkerForActor == nil {
+	if wire.InboundCaller, err = decodeSubstrateClaim("inbound-caller.ate.dev", raw.InboundCaller); err != nil {
+		return SubstrateClaims{}, err
+	}
+	if wire.Actor == nil && wire.WorkerForActor == nil && wire.InboundCaller == nil {
 		return SubstrateClaims{}, nil
 	}
 	kind, claims, ok := wire.Substrate()
 	if !ok {
-		return SubstrateClaims{}, errors.New("token carries both actor.ate.dev and worker-for-actor.ate.dev")
+		return SubstrateClaims{}, errors.New("token carries multiple Substrate claims")
 	}
 	return SubstrateClaims{Kind: kind, Substrate: claims}, nil
 }
@@ -629,6 +632,15 @@ func discoverKeysForIssuer(ctx context.Context, httpClient *http.Client, issuer 
 	slog.InfoContext(ctx, "Fetched JWK set", slog.Any("jwkSet", jwkSet))
 
 	return keysFromJWKSet(ctx, jwkSet, "issuer "+issuer)
+}
+
+// ParseJWKS returns the verification keys from a JSON key set.
+func ParseJWKS(ctx context.Context, raw []byte) ([]*KeyAndID, error) {
+	var set jwkSetT
+	if err := json.Unmarshal(raw, &set); err != nil {
+		return nil, err
+	}
+	return keysFromJWKSet(ctx, set, "document")
 }
 
 // keysFromJWKSet converts a JWK set into verification keys. origin names where

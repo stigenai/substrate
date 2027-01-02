@@ -78,6 +78,16 @@ func workloadSpecFromActorTemplate(actorTemplate *ateapi.ActorTemplate, actor *a
 					ateletSystemInfo.DataSources = append(ateletSystemInfo.DataSources, &ateletpb.SystemInfoDataSource{
 						SupervisorBootstrap: bootstrap,
 					})
+				case dataSource.GetInboundIdentity() != nil:
+					// Suspend and delete call this too, so an absent activation
+					// is not an error. Resume checks it.
+					inbound := &ateletpb.InboundIdentityDataSource{Profile: dataSource.GetInboundIdentity().GetProfile()}
+					if !supervisorbootstrap.IsGoldenActor(actorTemplate, actor) {
+						inbound.ActivationId = actor.GetStatus().GetInboundActivation().GetActivationId()
+					}
+					ateletSystemInfo.DataSources = append(ateletSystemInfo.DataSources, &ateletpb.SystemInfoDataSource{
+						InboundIdentity: inbound,
+					})
 				case dataSource.GetTrustBundle() != nil:
 					// atelet resolves named trustBundles against its allowlist
 					// and ClusterTrustBundle informer at write time

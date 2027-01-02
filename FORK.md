@@ -275,8 +275,9 @@ new files have no entry: `aws`, `static-worker` and `layerfs-e2e`.
 - **Status:** `fork-only`
 - **Upstream files:** the activation and bootstrap fields in `ateapi`,
   `ateletpb` and `ateworkerpb`; the issue path in `workflow_resume`,
-  `workerservice`, `ateletauth` and `actoridjwt`; atelet validation and the
-  snapshot exclusion.
+  `workerservice`, `ateletauth` and `actoridjwt`; lifecycle rules in
+  `workflow_suspend`, `snapshot_report` and `workload_spec`; atelet
+  validation and the snapshot exclusion.
 - **Reason:** upstream has no hook for an activation identity or a projected
   token for each actor. The fields must be in the shared messages.
 - **Remove when:** upstream adds a bootstrap for protected workloads, or we

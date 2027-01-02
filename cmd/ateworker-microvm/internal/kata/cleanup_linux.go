@@ -87,8 +87,13 @@ func KillSandboxProcesses(ctx context.Context, id string) {
 }
 
 func removeSandboxDirs(ctx context.Context, dirs []string) {
+	mps, err := selfMountPoints()
+	detachAndRemove(ctx, dirs, mps, err)
+}
+
+func detachAndRemove(ctx context.Context, dirs, mps []string, err error) {
 	removable := make(map[string]bool, len(dirs))
-	if mps, err := selfMountPoints(); err != nil {
+	if err != nil {
 		// Without the mount table there is no telling what is still mounted
 		// under the dirs, so none of them is provably safe to remove.
 		slog.WarnContext(ctx, "Cannot read mountinfo; leaving sandbox dirs in place",
@@ -101,7 +106,7 @@ func removeSandboxDirs(ctx context.Context, dirs []string) {
 		var mounts []mount
 		for _, mp := range mps {
 			for _, d := range dirs {
-				if mp == d || strings.HasPrefix(mp, d+"/") {
+				if atOrBelow(mp, d) {
 					mounts = append(mounts, mount{mp: mp, dir: d})
 					break
 				}
@@ -110,10 +115,23 @@ func removeSandboxDirs(ctx context.Context, dirs []string) {
 		// Deepest paths first so child mounts unmount before their parents.
 		sort.Slice(mounts, func(i, j int) bool { return len(mounts[i].mp) > len(mounts[j].mp) })
 		for _, m := range mounts {
-			if err := unix.Unmount(m.mp, unix.MNT_DETACH); err != nil {
+			if err := detachSandboxMount(m.mp); err != nil {
 				slog.WarnContext(ctx, "Failed to unmount leftover sandbox mount",
 					slog.String("mount", m.mp), slog.Any("err", err))
 				removable[m.dir] = false
+			}
+		}
+		remaining, err := selfMountPoints()
+		if err != nil {
+			slog.WarnContext(ctx, "Cannot read mountinfo; leaving sandbox dirs in place",
+				slog.Any("err", err))
+			clear(removable)
+		}
+		for _, mp := range remaining {
+			for _, d := range dirs {
+				if atOrBelow(mp, d) {
+					removable[d] = false
+				}
 			}
 		}
 	}
@@ -128,6 +146,32 @@ func removeSandboxDirs(ctx context.Context, dirs []string) {
 				slog.String("dir", d), slog.Any("err", err))
 		}
 	}
+}
+
+func atOrBelow(path, dir string) bool {
+	return path == dir || strings.HasPrefix(path, dir+"/")
+}
+
+func detachSandboxMount(mp string) error {
+	const flags = unix.O_PATH | unix.O_DIRECTORY | unix.O_NOFOLLOW | unix.O_CLOEXEC
+	fd, err := unix.Open("/", flags, 0)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = unix.Close(fd) }()
+	for component := range strings.SplitSeq(strings.TrimPrefix(filepath.Dir(mp), "/"), "/") {
+		if component == "" {
+			continue
+		}
+		next, err := unix.Openat(fd, component, flags, 0)
+		if err != nil {
+			return err
+		}
+		_ = unix.Close(fd)
+		fd = next
+	}
+	target := filepath.Join("/proc/self/fd", strconv.Itoa(fd), filepath.Base(mp))
+	return unix.Unmount(target, unix.MNT_DETACH|unix.UMOUNT_NOFOLLOW)
 }
 
 func selfMountPoints() ([]string, error) {

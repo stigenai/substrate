@@ -30,6 +30,7 @@ import (
 	"github.com/google/go-cmp/cmp"
 	"go.ate.dev/substrate/api/ateapi/v1"
 	atev1 "go.ate.dev/substrate/api/infra/k8s/ate/v1"
+	"go.ate.dev/substrate/internal/e2e"
 	"go.ate.dev/substrate/internal/hardware"
 	"google.golang.org/protobuf/testing/protocmp"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -69,6 +70,10 @@ func TestWorkerPoolSwitchSandboxConfig(t *testing.T) {
 	wrongClassName := f.configName + "-wrong-class"
 	poolBName := f.poolName + "-b"
 	t.Cleanup(func() {
+		// As in setupSuspendedV1Actor.
+		if t.Failed() {
+			return
+		}
 		cleanupCtx, cancel := context.WithTimeout(context.Background(), time.Minute)
 		defer cancel()
 		// The pools must go first: they hold the protection finalizer on configB.
@@ -82,7 +87,7 @@ func TestWorkerPoolSwitchSandboxConfig(t *testing.T) {
 		}
 	})
 	if _, err := f.clients.SubstrateK8s.AteV1().SandboxConfigs().Create(f.ctx, &atev1.SandboxConfig{
-		ObjectMeta: metav1.ObjectMeta{Name: configBName},
+		ObjectMeta: metav1.ObjectMeta{Name: configBName, Labels: map[string]string{e2e.NamespaceLabel: "true"}},
 		Spec: atev1.SandboxConfigSpec{
 			SandboxClass:   f.class,
 			DefaultVersion: f.v2.Name,
@@ -185,7 +190,7 @@ func wrongClassSandboxConfig(name string, poolClass atev1.SandboxClass) *atev1.S
 		}
 	}
 	return &atev1.SandboxConfig{
-		ObjectMeta: metav1.ObjectMeta{Name: name},
+		ObjectMeta: metav1.ObjectMeta{Name: name, Labels: map[string]string{e2e.NamespaceLabel: "true"}},
 		Spec: atev1.SandboxConfigSpec{
 			SandboxClass:   class,
 			DefaultVersion: "v1",

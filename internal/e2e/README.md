@@ -119,7 +119,7 @@ Nothing reclaims them afterwards, and each namespace holds a WorkerPool's worth
 of running pods, so clean up once you are done reading:
 
 ```shell
-$ hack/cleanup-e2e.sh   # deletes every namespace labeled ate.dev/e2e
+$ hack/cleanup-e2e.sh   # deletes every namespace and SandboxConfig labeled ate.dev/e2e
 ```
 
 ## Creating a new test suite

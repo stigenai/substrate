@@ -515,14 +515,17 @@ new files have no entry: `aws`, `static-worker` and `layerfs-e2e`.
 
 - **Status:** `candidate`
 - **Upstream files:** `internal/e2e/fixture.go`, `internal/e2e/probe.go`,
-  `internal/e2e/suites/security/README.md` and these manifests in
-  `internal/e2e/fixtures`: `capabilities/capabilities`, `probe/probe-multiactor`,
+  `internal/e2e/namespace.go`, `internal/e2e/README.md`,
+  `internal/e2e/suites/security/README.md`, `hack/cleanup-e2e.sh`,
+  `internal/e2e/suites/demo/{sandboxconfig,sandboxruntime}_test.go` and these
+  manifests in `internal/e2e/fixtures`: `capabilities/capabilities`, `probe/probe-multiactor`,
   `probe/probe-parking`, `probe/probe-sized`, `security/atespace-a-pool`,
   `security/atespace-b-namespace`, `testserver/grpcecho` and
   `testserver/websocket` (all `.yaml.tmpl`).
 - **Reason:** cleanup deleted the worker pool of a failed test, and the worker
   logs with it. The pool now stays, and each fixture namespace carries
-  `ate.dev/e2e` so `hack/cleanup-e2e.sh` can delete it.
+  `ate.dev/e2e` so `hack/cleanup-e2e.sh` can delete it. The demo tests also
+  keep their SandboxConfigs, which carry the same label.
 - **Remove when:** upstream merges the change.
 
 ## Proto fields and migrations

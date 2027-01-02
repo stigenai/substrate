@@ -16,16 +16,15 @@
 
 set -o errexit -o nounset -o pipefail
 
-# Deletes the namespaces a failed e2e run left behind.
+# Deletes the namespaces and SandboxConfigs that e2e runs left behind.
 #
-# A failed suite keeps its namespaces so the worker pods — and the worker logs
-# inside them, which is where an actor failure is actually explained — survive
-# long enough to read (see RetainNamespaces in internal/e2e/namespace.go).
-# Nothing reclaims them afterwards, and each holds a WorkerPool's worth of
-# running pods, so run this once the logs have served their purpose.
+# A failed test keeps its namespace and WorkerPool. The worker pods and their
+# logs then stay for you to read (see CreateNamespace and
+# DeploySubstrateFixture in internal/e2e). The pods continue to run, so run
+# this script after you read the logs.
 #
-# This deletes EVERY e2e namespace in the cluster, so don't run it while a suite
-# is running.
+# This script deletes EVERY e2e namespace and SandboxConfig in the cluster. Do
+# not run it while a suite runs.
 #
 # Env: KUBECTL_CONTEXT (optional) kube context to target; KIND_CLUSTER_NAME
 # (optional) shorthand for the matching kind context.
@@ -38,15 +37,10 @@ if [[ -n "${KUBECTL_CONTEXT:-}" ]]; then
   kubectl_args+=("--context=${KUBECTL_CONTEXT}")
 fi
 
-# The label CreateNamespace stamps on every namespace the suites create.
+# The label on every namespace and SandboxConfig the suites leave behind.
 selector="ate.dev/e2e"
 
-leftover="$(kubectl "${kubectl_args[@]}" get namespaces -l "${selector}" -o name)"
-if [[ -z "${leftover}" ]]; then
-  echo "No leftover e2e namespaces."
-  exit 0
-fi
-
-echo "Deleting leftover e2e namespaces:"
-echo "${leftover}"
+# A WorkerPool holds the protection finalizer of its SandboxConfig, so the
+# namespaces go first. SandboxConfigs are cluster-scoped.
 kubectl "${kubectl_args[@]}" delete namespaces -l "${selector}" --ignore-not-found
+kubectl "${kubectl_args[@]}" delete sandboxconfigs -l "${selector}" --ignore-not-found

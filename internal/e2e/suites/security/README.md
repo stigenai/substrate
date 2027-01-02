@@ -77,28 +77,27 @@ Prereqs: Go, kubectl, a running Docker. kind is created for you.
    The setup still runs in full (victim runs, writes, suspends; attacker takes
    the worker). The filter only picks which assertions execute.
 
-4. The fixture namespaces do not outlive the test, even a failed one:
-   `e2e.DeploySubstrateFixture` deletes them in `t.Cleanup`. To read the
-   worker logs of a failing run, follow them while the test runs (see
-   [Watch a run](#watch-a-run)):
+4. A failed test keeps its fixture namespaces and worker pods.
+   `e2e.DeploySubstrateFixture` deletes them in `t.Cleanup` only if the test
+   did not fail. To read the worker logs of a failed run:
 
    ```
    kubectl get ns | grep ate-e2e
-   kubectl -n <ns> logs -l ate.dev/worker-pool -c worker -f
+   kubectl -n <ns> logs -l ate.dev/worker-pool -c worker
    ```
 
-   Only an interrupted run (Ctrl-C, a killed process) leaves namespaces
-   behind. Reclaim them with:
+   To follow the logs while the test runs, see [Watch a run](#watch-a-run).
+
+   An interrupted run (Ctrl-C, a killed process) also leaves namespaces behind.
+   The kept pods hold node capacity. After you read the logs, delete the
+   namespaces with:
 
    ```
    KIND_CLUSTER_NAME=kind hack/cleanup-e2e.sh
    ```
 
-   `cleanup-e2e.sh` removes namespaces labeled `ate.dev/e2e`. Of this suite's
-   fixtures `actor-isolation.yaml.tmpl`, `concurrent-a-pool.yaml.tmpl` and
-   `concurrent-b-namespace.yaml.tmpl` carry that label. The cross-atespace
-   fixtures do not, so delete `ate-e2e-sec-a` and `ate-e2e-sec-b` by hand if
-   an interrupted cross-atespace test left them behind.
+   `cleanup-e2e.sh` removes every namespace labeled `ate.dev/e2e`. All the
+   fixtures of this suite carry that label.
 
 ## Watch a run
 

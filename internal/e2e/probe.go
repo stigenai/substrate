@@ -77,8 +77,9 @@ func WithProbeImageUser(user string) ProbeOption {
 }
 
 // DeployProbe builds the probe fixture image and installs the fixture for the
-// sandbox class under test, removing it when the test ends. name
-// distinguishes the caller (by convention its suite name): each suite gets
+// sandbox class under test. DeploySubstrateFixture removes it when the test
+// ends, but a failed test keeps the pool for hack/cleanup-e2e.sh to delete.
+// name distinguishes the caller (by convention its suite name): each suite gets
 // its own copy of the fixture, so no suite's cleanup can delete the fixture
 // out from under another running concurrently. It returns the fixture's
 // atespace (which also names the k8s namespace holding the pool) and the

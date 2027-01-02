@@ -138,10 +138,15 @@ type SubstrateFixtureManifests struct {
 // suite gets its own copy of the fixture, so no suite's cleanup can delete it
 // out from under another running concurrently.
 //
-// Everything is removed when the test ends. The substrate resources need
-// explicit cleanup — unlike the CRD templates they replaced, they do not ride
-// the k8s namespace GC — and a template leaked by an interrupted earlier run
-// is cleared before creating its replacement, since templates are immutable.
+// Cleanup always deletes the ActorTemplates and the atespace. They need
+// explicit cleanup because, unlike the CRD templates they replaced, they do not
+// ride the k8s namespace GC. An interrupted earlier run can leak a template.
+// Because templates are immutable, the fixture deletes it before it creates the
+// new one.
+//
+// Cleanup deletes the k8s pool (Namespace and WorkerPool) only if the test did
+// not fail. A failed test keeps its worker logs, and hack/cleanup-e2e.sh
+// deletes the pool.
 //
 // trustBundles names the trust bundles a template with a
 // ${TEMPLATE_TRUST_BUNDLE} placeholder projects; nil projects none.
@@ -163,6 +168,9 @@ func DeploySubstrateFixture(t *testing.T, ctx context.Context, clients *Clients,
 	poolManifest := renderManifest(t, manifests.Pool, inline, blocks)
 	koApply(t, poolManifest)
 	t.Cleanup(func() {
+		if t.Failed() {
+			return
+		}
 		delArgs := []string{"delete", "--ignore-not-found", "-f", poolManifest}
 		if KubeContext != "" {
 			delArgs = append([]string{"--context=" + KubeContext}, delArgs...)

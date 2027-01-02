@@ -508,6 +508,20 @@ new files have no entry: `aws`, `static-worker` and `layerfs-e2e`.
 - **Reason:** The job log keeps 300 lines for each container and can lose the lines at the failure time.
 - **Remove when:** upstream merges the change.
 
+### e2e-keep-failed-pools
+
+- **Status:** `candidate`
+- **Upstream files:** `internal/e2e/fixture.go`, `internal/e2e/probe.go`,
+  `internal/e2e/suites/security/README.md` and these manifests in
+  `internal/e2e/fixtures`: `capabilities/capabilities`, `probe/probe-multiactor`,
+  `probe/probe-parking`, `probe/probe-sized`, `security/atespace-a-pool`,
+  `security/atespace-b-namespace`, `testserver/grpcecho` and
+  `testserver/websocket` (all `.yaml.tmpl`).
+- **Reason:** cleanup deleted the worker pool of a failed test, and the worker
+  logs with it. The pool now stays, and each fixture namespace carries
+  `ate.dev/e2e` so `hack/cleanup-e2e.sh` can delete it.
+- **Remove when:** upstream merges the change.
+
 ## Proto fields and migrations
 
 Upstream v1.1.0 took numbers that the fork used on v1.0.1. The fork now uses:

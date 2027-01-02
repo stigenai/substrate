@@ -442,7 +442,8 @@ func testForkMigrationRejected(t *testing.T) {
 		"view for policy table": {5, `DROP TABLE external_volume_all_atespace_grants;
 			CREATE VIEW external_volume_all_atespace_grants AS SELECT 1 AS id`},
 		"table for policy index": {5, `DROP INDEX external_volume_atespace_grants_policy_idx;
-			CREATE TABLE external_volume_atespace_grants_policy_idx (id integer)`},
+			CREATE TABLE external_volume_atespace_grants_policy_idx (id integer);
+			CREATE INDEX other ON external_volume_atespace_grants (volume_atespace, volume_name)`},
 		"policy index on another table": {5, `DROP INDEX external_volume_atespace_grants_policy_idx;
 			CREATE INDEX external_volume_atespace_grants_policy_idx
 			ON external_volume_all_atespace_grants (volume_atespace, volume_name)`},

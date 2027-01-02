@@ -288,7 +288,9 @@ new files have no entry: `aws`, `static-worker` and `layerfs-e2e`.
 - **Status:** `fork-only`
 - **Upstream files:** the Terminate response path through the workers, atelet
   and the control plane; the delete workflow; `atepg` and migration
-  `000005_supervisor_termination.sql`; the `Control.ReadSupervisorTermination`
+  `000005_supervisor_termination.sql`, with its v1.2 replacement
+  `fork_migrations/900001_supervisor_termination.sql` and separate ledger
+  (see "Proto fields and migrations"); the `Control.ReadSupervisorTermination`
   RPC and its authz rule; the cgroup stop. The workers stop a protected actor
   with no acknowledgement when Terminate has no supervisor activation.
 - **Reason:** delete and terminate are fixed steps in the core workflow. The
@@ -518,6 +520,26 @@ Upstream v1.1.0 took numbers that the fork used on v1.0.1. The fork now uses:
 | `HttpsRule.path_prefixes`, `HttpsRule.paths` | 5, 6 | 4 is `tls_effects` |
 | `ActorStatus.supervisor_activation`, `supervisor_stop`, `supervisor_stop_node` | 9, 10, 11 | 8 is `external_volumes` |
 | `ActorCrash.worker_pod_uid` | 3 | 2 is `crash_time` |
-| `atepg` migration `supervisor_termination` | 000005 | 000002 is `csi_drivers` |
+| `atepg` migration `supervisor_termination` | 000005 now, 900001 from v1.2 | 000002 is `csi_drivers`; 000005 is `external_volume_reference_policies` on `main` |
 
 Before a new fork release, pick the next free numbers above upstream.
+
+### The supervisor_termination migration and v1.2
+
+Goose records only the version number. A v1.1.0-stigenai.2 database would skip
+upstream's 000005 and not create the ReferencePolicy tables. The replacement,
+`cmd/ateapi/internal/store/atepg/fork_migrations/900001_supervisor_termination.sql`,
+records 900001 in a separate ledger, `fork_schema_migrations`. It also deletes
+the fork's row 5 from `schema_migrations`.
+
+`ateapi` does not run it yet. The rebase onto v1.2 must do these steps:
+
+1. Replace `migrations/000005_supervisor_termination.sql` with upstream's 000005.
+   Move the fork file to `testdata`, because the upgrade test reads it.
+2. At startup, run `fork_migrations` after the unversioned schema check and
+   before the upstream migrations, under the same lock.
+3. Gate readiness on both ledgers.
+
+Do not start a v1.1 `ateapi` between the fork migration and upstream's 000005.
+It can try to create the receipt table again. After both commit, roll back
+binaries only.

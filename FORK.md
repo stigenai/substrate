@@ -454,6 +454,7 @@ new files have no entry: `aws`, `static-worker` and `layerfs-e2e`.
 - **Status:** `candidate`
 - **Upstream files:** `cmd/ateworker-microvm/internal/kata/cleanup_linux{,_test}.go`
 - **Reason:** Deep sandbox trees can exhaust file descriptors and prevent cleanup.
+  Cleanup pins mount parents and checks for mounts again before it removes a sandbox directory.
 - **Remove when:** upstream merges it.
 
 ### crash-worker-cleanup

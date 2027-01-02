@@ -56,6 +56,10 @@ func TestMountinfoOpenFailure(t *testing.T) {
 	if _, err := os.Lstat(sandbox); err != nil {
 		t.Fatalf("sandbox must stay when mountinfo cannot open: %v", err)
 	}
+	detachAndRemove(context.Background(), []string{sandbox}, nil, nil)
+	if _, err := os.Lstat(sandbox); err != nil {
+		t.Fatalf("sandbox must stay when mountinfo cannot reopen: %v", err)
+	}
 }
 
 func TestIsSandboxProcess(t *testing.T) {

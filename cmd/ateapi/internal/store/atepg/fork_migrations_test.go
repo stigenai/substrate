@@ -150,7 +150,11 @@ func newMigrationSchema(t *testing.T, schema string) *pgxpool.Pool {
 	quoted := pgx.Identifier{schema}.Sanitize()
 	drop := "DROP SCHEMA IF EXISTS " + quoted + " CASCADE"
 	mustExec(t, admin, drop+"; CREATE SCHEMA "+quoted)
-	t.Cleanup(func() { _, _ = admin.Exec(context.Background(), drop) })
+	t.Cleanup(func() {
+		if _, err := admin.Exec(context.Background(), drop); err != nil {
+			t.Errorf("drop schema %s: %v", schema, err)
+		}
+	})
 	pool, err := pgxpool.New(t.Context(), containerDSN+"&search_path="+schema)
 	if err != nil {
 		t.Fatalf("open migration pool: %v", err)
@@ -208,7 +212,7 @@ func appliedRows(versions ...string) []string {
 }
 
 const (
-	insertReceipt = "INSERT INTO supervisor_terminations VALUES ('space', 'actor', 'uid', 'activation', '\\x00ff10')"
+	insertReceipt = "INSERT INTO supervisor_terminations (atespace, actor_name, actor_uid, activation_id, proto) VALUES ('space', 'actor', 'uid', 'activation', '\\x00ff10')"
 	receiptRows   = "SELECT concat_ws(' ', atespace, actor_name, actor_uid, activation_id, encode(proto, 'hex')) FROM supervisor_terminations ORDER BY activation_id"
 	knownReceipt  = "space actor uid activation 00ff10"
 )
@@ -240,9 +244,9 @@ func checkUpgraded(t *testing.T, pool *pgxpool.Pool) {
 // checkReceiptProtections proves that new receipts work and stay immutable.
 func checkReceiptProtections(t *testing.T, pool *pgxpool.Pool) {
 	t.Helper()
-	mustExec(t, pool, "INSERT INTO supervisor_terminations VALUES ('space', 'actor', 'uid', 'next', '\\x01')")
+	mustExec(t, pool, "INSERT INTO supervisor_terminations (atespace, actor_name, actor_uid, activation_id, proto) VALUES ('space', 'actor', 'uid', 'next', '\\x01')")
 	for _, tc := range []struct{ sql, code, message string }{
-		{"INSERT INTO supervisor_terminations VALUES ('space', 'actor', 'uid', 'next', '\\x02')", "23505", "duplicate key"},
+		{"INSERT INTO supervisor_terminations (atespace, actor_name, actor_uid, activation_id, proto) VALUES ('space', 'actor', 'uid', 'next', '\\x02')", "23505", "duplicate key"},
 		{"UPDATE supervisor_terminations SET proto = '\\x02'", "P0001", "supervisor termination receipts are immutable"},
 		{"DELETE FROM supervisor_terminations", "P0001", "supervisor termination receipts are immutable"},
 	} {
@@ -318,11 +322,11 @@ func testForkMigrationLegacy(t *testing.T) {
 }
 
 const insertPolicy = `
-	INSERT INTO atespaces VALUES ('space', 'u', 1, '');
-	INSERT INTO external_volumes VALUES ('space', 'volume', 'u', 1, '');
-	INSERT INTO external_volume_reference_policies VALUES ('space', 'volume', 'u', 1, '\\x01');
-	INSERT INTO external_volume_atespace_grants VALUES ('other', 'space', 'volume');
-	INSERT INTO external_volume_all_atespace_grants VALUES ('space', 'volume')`
+	INSERT INTO atespaces (name, uid, version, proto) VALUES ('space', 'u', 1, '');
+	INSERT INTO external_volumes (atespace, name, uid, version, proto) VALUES ('space', 'volume', 'u', 1, '');
+	INSERT INTO external_volume_reference_policies (atespace, volume_name, uid, version, proto) VALUES ('space', 'volume', 'u', 1, '\\x01');
+	INSERT INTO external_volume_atespace_grants (atespace, volume_atespace, volume_name) VALUES ('other', 'space', 'volume');
+	INSERT INTO external_volume_all_atespace_grants (volume_atespace, volume_name) VALUES ('space', 'volume')`
 
 const policyRows = `
 	SELECT concat_ws(' ', atespace, volume_name, uid, version, encode(proto, 'hex')) FROM external_volume_reference_policies
@@ -365,7 +369,7 @@ func databaseState(t *testing.T, pool *pgxpool.Pool) []string {
 	t.Helper()
 	state := ledger(t, pool, migrationTableName)
 	state = append(state, queryStrings(t, pool, `
-		SELECT c.relname || ' ' || c.relkind::text FROM pg_class c
+		SELECT c.relname || ' ' || c.relkind::text || c.relpersistence::text FROM pg_class c
 		WHERE c.relnamespace = quote_ident(current_schema())::regnamespace
 		AND c.relname NOT LIKE 'fork_schema_migrations%'
 		UNION ALL SELECT proname || prosrc FROM pg_proc WHERE pronamespace = quote_ident(current_schema())::regnamespace
@@ -427,6 +431,33 @@ func testForkMigrationRejected(t *testing.T) {
 			LANGUAGE plpgsql AS 'BEGIN RETURN NEW; END;'`},
 		"no receipt objects":    {noPolicy, "DROP TABLE supervisor_terminations; DROP FUNCTION reject_supervisor_termination_mutation()"},
 		"function only":         {noPolicy, "DROP TABLE supervisor_terminations"},
+		"unlogged receipts":     {noPolicy, "ALTER TABLE supervisor_terminations SET UNLOGGED"},
+		"partitioned receipts": {noPolicy, `DROP TABLE supervisor_terminations;
+			CREATE TABLE supervisor_terminations (atespace text NOT NULL, actor_name text NOT NULL, actor_uid text NOT NULL,
+				activation_id text NOT NULL, proto bytea NOT NULL,
+				PRIMARY KEY (atespace, actor_name, actor_uid, activation_id)) PARTITION BY LIST (atespace);
+			CREATE TRIGGER supervisor_termination_immutable BEFORE UPDATE OR DELETE ON supervisor_terminations
+				FOR EACH ROW EXECUTE FUNCTION reject_supervisor_termination_mutation()`},
+		"unlogged policy table": {5, "ALTER TABLE external_volume_all_atespace_grants SET UNLOGGED"},
+		"view for policy table": {5, `DROP TABLE external_volume_all_atespace_grants;
+			CREATE VIEW external_volume_all_atespace_grants AS SELECT 1 AS id`},
+		"table for policy index": {5, `DROP INDEX external_volume_atespace_grants_policy_idx;
+			CREATE TABLE external_volume_atespace_grants_policy_idx (id integer)`},
+		"policy index on another table": {5, `DROP INDEX external_volume_atespace_grants_policy_idx;
+			CREATE INDEX external_volume_atespace_grants_policy_idx
+			ON external_volume_all_atespace_grants (volume_atespace, volume_name)`},
+		"policy index with other keys": {5, `DROP INDEX external_volume_atespace_grants_policy_idx;
+			CREATE INDEX external_volume_atespace_grants_policy_idx
+			ON external_volume_atespace_grants (volume_name, volume_atespace)`},
+		"unique policy index": {5, `DROP INDEX external_volume_atespace_grants_policy_idx;
+			CREATE UNIQUE INDEX external_volume_atespace_grants_policy_idx
+			ON external_volume_atespace_grants (volume_atespace, volume_name)`},
+		"invalid policy index": {5, `UPDATE pg_index SET indisvalid = false
+			WHERE indexrelid = 'external_volume_atespace_grants_policy_idx'::regclass`},
+		"legacy with wrong policy objects": {noPolicy, `CREATE VIEW external_volume_reference_policies AS SELECT 1 AS id;
+			CREATE VIEW external_volume_atespace_grants AS SELECT 1 AS id;
+			CREATE VIEW external_volume_all_atespace_grants AS SELECT 1 AS id;
+			CREATE VIEW external_volume_atespace_grants_policy_idx AS SELECT 1 AS id`},
 		"one policy table":      {noPolicy, "CREATE TABLE external_volume_reference_policies (id integer)"},
 		"incomplete policy set": {5, "DROP INDEX external_volume_atespace_grants_policy_idx"},
 		"upstream 5 without policy set": {5, `DROP TABLE external_volume_atespace_grants, external_volume_all_atespace_grants,

@@ -285,7 +285,7 @@ func setupSuspendedV1Actor(t *testing.T, prefix string) *sandboxRuntimeFixture {
 
 	configName := "e2e-" + prefix + "-" + nsObj.Name
 	if _, err := clients.SubstrateK8s.AteV1().SandboxConfigs().Create(ctx, &atev1.SandboxConfig{
-		ObjectMeta: metav1.ObjectMeta{Name: configName},
+		ObjectMeta: metav1.ObjectMeta{Name: configName, Labels: map[string]string{e2e.NamespaceLabel: "true"}},
 		Spec: atev1.SandboxConfigSpec{
 			SandboxClass:   class,
 			DefaultVersion: v1.Name,
@@ -295,6 +295,11 @@ func setupSuspendedV1Actor(t *testing.T, prefix string) *sandboxRuntimeFixture {
 		t.Fatalf("failed to create SandboxConfig %s: %v", configName, err)
 	}
 	t.Cleanup(func() {
+		// Keep the pool, and its worker logs, for a failed test. The pool
+		// holds the config, so hack/cleanup-e2e.sh deletes both.
+		if t.Failed() {
+			return
+		}
 		cleanupCtx, cancel := context.WithTimeout(context.Background(), time.Minute)
 		defer cancel()
 		_ = clients.SubstrateK8s.AteV1().WorkerPools(nsObj.Name).Delete(cleanupCtx, prefix, metav1.DeleteOptions{})

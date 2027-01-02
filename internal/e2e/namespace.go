@@ -30,9 +30,8 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
 
-// NamespaceLabel marks the namespaces the suites create, so leftovers from a
-// failed run (which are kept deliberately — see RetainNamespaces) can be found
-// and deleted later: `kubectl delete ns -l ate.dev/e2e`, or hack/cleanup-e2e.sh.
+// NamespaceLabel marks the namespaces and SandboxConfigs the suites create.
+// hack/cleanup-e2e.sh uses it to delete what a failed run keeps.
 const NamespaceLabel = "ate.dev/e2e"
 
 var (
